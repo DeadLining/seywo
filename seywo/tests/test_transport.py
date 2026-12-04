@@ -59,3 +59,14 @@ def test_reply_is_matched_against_the_frozen_job_model(monkeypatch, wire):
 def test_a_reply_from_a_different_model_is_still_rejected(monkeypatch, wire):
     result = _complete(monkeypatch, "some-other-alias")
     assert result["error"] == "returned_model_mismatch"
+
+
+def test_responses_compact_preserves_usage_on_failed_sse(monkeypatch):
+    worker = Transport("http://127.0.0.1:1/responses", "key", "fixture")
+    terminal = {"type": "response.failed", "response": {"model": "fixture", "status": "failed",
+                "usage": {"input_tokens": 10, "output_tokens": 2}}}
+    monkeypatch.setattr(worker.opener, "open", lambda *a, **kw: _Response([
+        b"data: " + json.dumps(terminal).encode() + b"\n"]))
+    result = worker.complete_compact(model="fixture", instructions="test", payload={})
+    assert result["error"] == "provider_status_failed"
+    assert result["usage"] == {"input_tokens": 10, "output_tokens": 2}

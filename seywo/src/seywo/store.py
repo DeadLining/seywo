@@ -548,6 +548,9 @@ class Store:
         with self._transaction():
             args = [(chat_id,) for chat_id in chat_ids]
             self.db.executemany("INSERT OR IGNORE INTO tombstones VALUES(?)", args)
+            from .token_usage import forget_chat
+            for chat_id, in args:
+                forget_chat(self.db, chat_id)
             self.db.executemany("DELETE FROM chats WHERE id=?", args)
             from .storage_lifecycle import collect_database
             collect_database(self.db)

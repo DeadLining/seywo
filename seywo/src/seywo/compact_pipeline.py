@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import time
 
+from .token_usage import record as record_usage
 from . import compact_schema, inbox
 from .admission import NonHumanSource
 from .compact_model import (
@@ -558,6 +559,7 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                 prompt = instructions()
                 for attempt in range(MAX_REPAIRS + 1):
                     result = transport.complete_compact(model=transport.model, instructions=prompt, payload=payload, max_output_tokens=MAX_OUTPUT_TOKENS)
+                    record_usage(store.db, chat_id, result)
                     submitted = result.get("model_calls", 1)
                     calls += submitted
                     input_chars += len(request_text) + (len(prompt) - len(instructions()))

@@ -64,11 +64,13 @@ def reconcile(config, home):
             if not acquired:
                 return {**result, 'state': 'deferred'}
             with file_lock(inbox.root(config) / '.lock'), Store(config) as store:
-                # Only indexed or queued chats in this project are eligible.
+                from .token_usage import has_chat_usage
+                # A settings probe can precede the first compact.
                 # Never add tombstones for unrelated entries in the host ledger.
                 known = set()
                 for chat in markers:
-                    if store.db.execute('SELECT 1 FROM chats WHERE id=?', (chat,)).fetchone():
+                    if (store.db.execute('SELECT 1 FROM chats WHERE id=?', (chat,)).fetchone()
+                            or has_chat_usage(store.db, chat)):
                         known.add(chat)
                 queued = set()
                 for path in (inbox.root(config) / 'pending').glob('*.json'):

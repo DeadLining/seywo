@@ -868,10 +868,16 @@
     [data-settings-body] > p + button {margin-top:8px}
     [data-settings] .dlg-head button {padding:3px 8px}
     [data-settings-actions] {flex-wrap:wrap; align-items:center}
+    [data-model-status]:empty, [data-reasoning-status]:empty, [data-model-list-status]:empty {display:none}
     [data-model-status] {width:100%; color:var(--ink-2); overflow-wrap:anywhere}
     .settings-values {display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 16px; margin:0 0 14px}
     .settings-values dt {color:var(--ink-2)}
     .settings-values dd {margin:0; overflow-wrap:anywhere}
+    .model-usage {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 12px; padding-bottom:12px; border-bottom:1px solid var(--line)}
+    .model-usage > div {display:grid; align-content:start; gap:3px}
+    .model-usage span {color:var(--ink-2)}
+    .model-usage strong {font-variant-numeric:tabular-nums}
+    .model-usage small {color:var(--ink-2)}
     .model-settings-form select, .model-settings-form input {width:100%}
     .model-settings-form {grid-template-columns:minmax(0,1fr)}
     .model-settings-form button {justify-self:start; color:var(--blue); padding:4px 0}

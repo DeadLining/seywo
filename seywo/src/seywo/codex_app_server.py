@@ -151,7 +151,9 @@ class CodexAppServerWorker:
 
     @staticmethod
     def _usage(params, result):
-        usage = (params.get('tokenUsage') or {}).get('last') or {}
+        # Each request owns a fresh ephemeral thread. Use its final cumulative counter.
+        notification = params.get('tokenUsage') or {}
+        usage = notification.get('total') or notification.get('last') or {}
         if all(type(usage.get(k)) is int and usage[k] >= 0 for k in ('inputTokens', 'outputTokens')):
             result['usage'] = {'input_tokens': usage['inputTokens'], 'output_tokens': usage['outputTokens']}
             cached = usage.get('cachedInputTokens')

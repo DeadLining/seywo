@@ -143,7 +143,7 @@ class Transport:
             kind = event.get("type")
             if kind == "response.output_text.delta":
                 parts.append(event.get("delta", ""))
-            elif kind in {"response.completed", "response.incomplete"}:
+            elif kind in {"response.completed", "response.incomplete", "response.failed"}:
                 final = event.get("response") or {}
         if final is None:
             raise ValueError("stream_without_terminal_event")

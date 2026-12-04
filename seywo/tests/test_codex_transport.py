@@ -63,6 +63,10 @@ for line in sys.stdin:
             emit({'method': 'item/completed', 'params': {'threadId': thread_id, 'turnId': turn_id,
                 'item': {'id': 'tool-1', 'type': 'commandExecution', 'command': 'cat secret'}}})
             continue
+        for inputs in (20, 80, 80):
+            emit({'method': 'thread/tokenUsage/updated', 'params': {'threadId': thread_id, 'turnId': turn_id,
+                'tokenUsage': {'total': {'inputTokens': inputs, 'outputTokens': 4, 'cachedInputTokens': 10},
+                               'last': {'inputTokens': 12, 'outputTokens': 2}}}})
         input_text = request.get('params', {}).get('input', [{}])[0].get('text', '')
         text = '{"ok":true}' if 'ok' in input_text and 'segments' not in input_text else '{"segments":[],"changes":[],"current":{"goal_index":null,"priority_indexes":[]}}'
         emit({'method': 'item/agentMessage/delta', 'params': {'threadId': thread_id, 'turnId': turn_id,
@@ -101,6 +105,7 @@ def test_codex_app_server_uses_structured_turn_and_disables_discovery(tmp_path, 
         model='codex-default', instructions='compact-fixture', payload={'turns': [], 'toolSecret': 'drop'}, max_output_tokens=768)
     assert result['finish'] == 'complete', result
     assert result['output']['changes'] == []
+    assert result['usage'] == {'input_tokens': 80, 'output_tokens': 4}
     seen = requests(tmp_path)
     start = next(row for row in seen if row.get('method') == 'thread/start')
     turn = next(row for row in seen if row.get('method') == 'turn/start')
@@ -120,6 +125,7 @@ def test_codex_app_server_failure_does_not_publish_or_echo_process_text(tmp_path
     result = CodexTransport(command=cli, home=tmp_path, timeout=3).complete_compact(
         model='codex-default', instructions='test', payload={}, max_output_tokens=768)
     assert result['error'] == error, result
+    assert result['model_calls'] == (0 if mode == 'auth' else 1)
     if mode == 'hang':
         assert any(row['method'] == 'turn/start' for row in requests(tmp_path))
     assert result['output'] is None

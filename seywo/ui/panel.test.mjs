@@ -332,17 +332,21 @@ test('shows project-local model settings without exposing the saved key', async 
     const actions = {
         modelStatus: async () => ({configured: true, endpoint: 'http://127.0.0.1:4317/openai/v1/responses', model: 'deepseek-v4-flash-0731', credential_configured: true}),
         modelSave: async args => ({saved: true, endpoint: args.endpoint, model: args.model, credential_configured: true}),
-        modelTest: async args => { f.testArgs = args; return {ok: true, model_calls: 1}; },
+        modelTest: async args => { f.testArgs = args; return {ok: true, model_calls: 1, token_usage: {project:{total:1210}, chat:{total:310,unreported:1}}}; },
     };
-    await mountPanel(f.root, f.call, {chat_id: 'chat-a'}, actions);
+    const scopedCall = args => args.view === 'token_usage' && args.chat_id === 'chat-a' ? {project:{total:1200}, chat:{total:300}} : f.call(args);
+    await mountPanel(f.root, scopedCall, {chat_id: 'chat-a'}, actions);
     f.root.querySelector('[data-open-settings]').click();
     await tick();
     assert.match(f.root.textContent, /模型设置/);
+    assert.match(f.root.textContent, /1,200 tokens/);
     assert.equal(f.root.querySelector('[data-model-name]').value, 'deepseek-v4-flash-0731');
     assert.equal(f.root.querySelector('[data-model-key]').value, '');
     const testButton = f.root.querySelector('[data-model-test]'); await testButton.onclick();
     await tick();
-    assert.ok(f.testArgs);
+    assert.equal(f.testArgs.usage_chat,'chat-a');
+    assert.match(f.root.textContent, /1,210 tokens/);
+    assert.match(f.root.textContent, /当前 Chat310 tokens1 次请求未返回用量/);
     assert.match(f.root.textContent, /连接成功/);
 });
 
@@ -1007,7 +1011,8 @@ test('model settings explain user scope and reload the shared selection when reo
     });
     const summary = f.root.querySelector('[data-open-settings]');
     summary.click(); await tick();
-    assert.match(f.root.querySelector('[data-settings-body]').textContent, /本机所有项目和对话/);
+    assert.equal(f.root.querySelector('[data-model-save]').textContent, '保存到所有项目');
+    assert.equal(f.root.querySelector('[data-model-status]').textContent, '');
     assert.equal(f.root.querySelector('[data-codex-model]').value, 'first');
     f.root.querySelector('[data-close-settings]').click(); await tick();
     model = 'second';

@@ -13,6 +13,7 @@ from .project_scope import project_label
 from .plugin_context import current_chat, host_thread_id, catalog_home
 from .retrieval import Retrieval, serialize, snapshot
 from .settings import provider_status, read_provider, save_provider, use_codex, validate_endpoint
+from . import token_usage
 from .transport import Transport
 from .codex_transport import CodexTransport, DEFAULT_MODEL, model_selection
 from .codex_runtime import (list_models as list_codex_models, error_message,
@@ -131,10 +132,18 @@ def register_panel(server, resolve_config, initialize_bound):
     @server.tool(annotations=app_only_write, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
     async def seywo_model_test(endpoint: str = "", model: str = "", api_key: str = "",
-                               timeout_seconds: int = 60,
+                               timeout_seconds: int = 60, usage_chat: str | None = None,
                                backend: Literal["codex", "responses"] | None = None,
                                reasoning_effort: str | None = None) -> str:
         """Make one explicit connectivity call using the entered or saved provider."""
+        # An empty selection denotes project-only usage. Global settings can also
+        # be tested before a project is bound, without creating any project data.
+        config = None
+        if usage_chat is not None:
+            path = await resolve_config(server.get_context())
+            config = load_config(path)
+            with Store(config, read_only=True) as store:
+                meter_chat = maintenance_chat(store, usage_chat) if usage_chat else None
         current = read_provider()
         selected = backend or ("responses" if endpoint or api_key else current["backend"])
         if selected == "codex":
@@ -159,9 +168,14 @@ def register_panel(server, resolve_config, initialize_bound):
             probe = Transport(endpoint, key, model, timeout=max(1, min(timeout_seconds, 300)))
             result = await asyncio.to_thread(probe._complete_json, model=model,
                 instructions='Return a JSON object with ok=true.', payload={"probe": "seywo"}, max_output_tokens=256)
+        usage = None
+        if config is not None:
+            with Store(config) as store:
+                token_usage.record(store.db, meter_chat, result)
+                usage = token_usage.totals(store.db, meter_chat)
         return serialize({'ok': result.get('output') == {'ok': True} and result.get('finish', 'complete') == 'complete' and result.get('error') is None,
                           'error': result.get('error'), 'usage': result.get('usage'),
-                          'seconds': result.get('seconds'), 'model_calls': result.get('model_calls', 1),
+                          'token_usage': usage, 'seconds': result.get('seconds'), 'model_calls': result.get('model_calls', 1),
                           'model_info': result.get('model_info'),
                           'message': error_message(result.get('error')) if result.get('error') else None})
 
@@ -223,7 +237,7 @@ def register_panel(server, resolve_config, initialize_bound):
     @server.tool(annotations=readonly, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
     async def seywo_panel_data(
-        view: Literal['work', 'work_history', 'continuation', 'chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
+        view: Literal['token_usage', 'work', 'work_history', 'continuation', 'chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
         chat_id: str | None = None, version: int | None = None,
         phase_id: str | None = None, branch_id: str | None = None,
         object_id: str | None = None, event_id: str | None = None,
@@ -234,7 +248,10 @@ def register_panel(server, resolve_config, initialize_bound):
         path = await resolve_config(server.get_context())
         with Store(load_config(path), read_only=True) as store, snapshot(store):
             panel = Panel(store)
-            if view in {'work', 'work_history'}:
+            if view == 'token_usage':
+                selected = maintenance_chat(store, chat_id) if chat_id else None
+                result = token_usage.totals(store.db, selected)
+            elif view in {'work', 'work_history'}:
                 from .panel_work import work_view
                 result = work_view(store, chat_id, history=view == 'work_history')
             elif view == 'continuation':
