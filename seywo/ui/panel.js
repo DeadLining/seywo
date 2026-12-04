@@ -1,18 +1,69 @@
+import {chrome} from './chrome.js';
+import {workControls} from './work.js';
 /** Project panel controller. Transport is supplied by the MCP Apps entrypoint. */
 export async function mountPanel(root, call, initial = {}, actions = {}) {
     const doc = root.ownerDocument;
-    const state = { chat: initial.chat_id || '', chats: [], version: null, phase: null, branch: null, offset: 0, epoch: 0, chatEpoch: 0, bootstrapEpoch: 0, data: null, chatPage: null, recordsOpen: false };
+    const state = { chat: initial.chat_id || '', chats: [], version: null, phase: null, branch: null, offset: 0, epoch: 0, chatEpoch: 0, bootstrapEpoch: 0, data: null, chatPage: null };
     const labels = { open: '进行中', resolved: '已记录结果', active: '进行中', waiting: '等待中', abandoned: '已放弃', added: '新增', updated: '更新', merged: '合并', hidden: '隐藏', removed: '移除' };
     const el = (tag, text, cls) => { const n = doc.createElement(tag); if (text !== undefined)
         n.textContent = text; if (cls)
         n.className = cls; return n; };
     const button = (text, fn, cls = '') => { const b = el('button', text, cls); b.type = 'button'; b.onclick = fn; return b; };
-    root.innerHTML = '<header class="header"><div class="brand"><span class="mark" aria-label="Seywo 轨迹标记"><svg viewBox="0 0 48 48" aria-hidden="true"><circle class="brand-halo" cx="34.5" cy="13.5" r="5.5"/><path class="brand-glyph" d="M36.1 13.8c-2.6-2.4-6.5-3.7-10.8-3.7-6.8 0-11.5 3.1-11.5 7.6 0 4.8 4.7 6.6 10.7 7.9 5.8 1.3 8.5 2.4 8.5 5.1 0 2.8-3.1 4.7-7.8 4.7-4.3 0-8.2-1.5-10.9-4.1l-3.1 3.8c3.4 3.2 8.3 5 14.1 5 8.1 0 13.4-3.9 13.4-9.8 0-5.1-3.9-7.5-10.9-9-5.8-1.3-8.3-2.4-8.3-4.5 0-1.8 2.5-3.1 6.3-3.1 3.7 0 7 1.1 9.7 3.1z"/><circle class="brand-node" cx="36.8" cy="34.2" r="3.2"/></svg></span><div><h1>Seywo</h1><p data-project>项目记忆</p></div></div><div class="header-actions"><button data-refresh aria-label="刷新记录" title="刷新记录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3a7 7 0 0 0 11.5-1"/></svg></button><details data-chat-switcher class="chat-switcher" name="seywo-toolbar"><summary title="查看其他对话" aria-label="查看其他对话"><span class="toolbar-full">查看其他对话</span><span class="toolbar-short" aria-hidden="true">对话</span></summary><div class="toolbar-popover"><div class="selector"><label for="chat">对话</label><select id="chat" data-chat><option value="">选择一个 Chat</option></select></div><button data-more-chats class="more" hidden>更多对话</button></div></details><details data-settings name="seywo-toolbar"><summary title="模型设置" aria-label="模型设置"><span class="toolbar-full">模型设置</span><span class="toolbar-short" aria-hidden="true">模型</span></summary><div data-settings-body class="toolbar-popover"></div></details></div></header><div data-notice role="status"></div><section class="workspace"><section data-maintenance class="maintenance" role="status" aria-live="polite" hidden></section><main data-content></main></section><aside data-drawer hidden aria-label="节点来源"><button data-close aria-label="关闭来源">×</button><div data-detail></div></aside><footer>本地记录 · 按需读取原文</footer>';
+    root.innerHTML = chrome;
     const content = root.querySelector('[data-content]'), notice = root.querySelector('[data-notice]');
     const chatSwitcher = root.querySelector('[data-chat-switcher]');
     const drawer = root.querySelector('[data-drawer]'), detail = root.querySelector('[data-detail]');
+    const phaseDialog = root.querySelector('[data-phase-dialog]');
+    // The host can move focus outside the panel iframe, beyond its modal backdrop.
+    let focusedDialog = null;
+    root.addEventListener('focusin', event => {
+        focusedDialog = event.target.closest('dialog[open]');
+    });
+    doc.defaultView.addEventListener('blur', () => {
+        if (focusedDialog?.open) focusedDialog.close();
+    });
+    const recordsBody = phaseDialog.querySelector('[data-records]');
+    let recordsEpoch = 0;
+    root.querySelector('[data-close-phase]').onclick = () => phaseDialog.close();
+    root.querySelector('[data-close]').onclick = () => drawer.close();
+    function dismissReaders() {
+        if (drawer.open) drawer.close();
+        if (phaseDialog.open) phaseDialog.close();
+    }
     const settings = root.querySelector('[data-settings]'), settingsBody = root.querySelector('[data-settings-body]');
-    let settingsLoading = false;
+    const tabs = root.querySelector('[data-tabs]'), exportButton = root.querySelector('[data-export]');
+    const work = workControls({root, el, button, call, showNode, state, edit:actions.editContinuation, reload:() => loadView(true)});
+    const tabButtons = tabs.querySelectorAll('[data-tab]');
+    const setTab = active => tabButtons.forEach(b => {
+        b.setAttribute('aria-pressed', String(b.dataset.tab === active));
+        b.setAttribute('aria-selected', String(b.dataset.tab === active));
+    });
+    const chatTrigger = root.querySelector('[data-open-chats]');
+    chatTrigger.onclick = () => chatSwitcher.showModal();
+    for (const control of chatSwitcher.querySelectorAll('[data-close-chats]')) control.onclick = () => chatSwitcher.close();
+    function selectTab(tab) {
+        work.dismiss();
+        state.tab = tab;
+        dismissReaders();
+        setTab(tab);
+        if (chatSwitcher.open) chatSwitcher.close();
+        if (tab === 'chat') return selectChat(state.chat);
+        clearNotice(); empty('正在读取项目进展…');
+        return loadWork();
+    }
+    async function loadWork() {
+        const token = ++state.epoch;
+        try {
+            const data = await call({view:'work'});
+            if (token === state.epoch) {content.replaceChildren(work.workPage(data)); root.querySelector('[data-work-count]').textContent = String(data.rows.length); clearNotice();}
+        } catch { if (token === state.epoch) error(loadWork); }
+    }
+    for (const b of tabButtons) b.onclick = () => selectTab(b.dataset.tab);
+    exportButton.onclick = () => work.openReport(state.tab === 'chat');
+    let settingsRequest = 0;
+    let pendingModelAction = null;
+    const settingsTrigger = root.querySelector('[data-open-settings]');
+    const settingsActions = settings.querySelector('[data-settings-actions]');
     const clearNotice = () => notice.replaceChildren();
     function error(retry) { notice.replaceChildren(el('p', '暂时无法读取这部分记录。你可以重试。')); const b = button('重试', retry); b.dataset.retry = ''; notice.append(b); }
     // Maintenance has its own lifecycle: a failed update must never replace a published view.
@@ -31,18 +82,21 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         clearMaintenanceTimer(); maintenanceGeneration++; maintenanceRead++;
         maintenanceTarget = ''; maintenanceStatus = null; maintenanceSubmitting = false;
         maintenanceProblem = ''; maintenanceUntil = 0; maintenanceCompletionReloaded = false;
+        root.querySelector('[data-sync]').textContent = '';
         maintenanceBox.hidden = true; maintenanceBox.replaceChildren();
         maintenanceBox.removeAttribute('aria-busy');
     }
     function renderEmptyMainline() {
         const status = maintenanceTarget === state.chat ? maintenanceStatus : null;
-        if (['failed', 'partial', 'blocked', 'interrupted'].includes(status?.state)) {
+        if (!status?.waiting_for_turn && ['failed', 'partial', 'blocked', 'interrupted'].includes(status?.state)) {
             empty('主线整理失败', '这段对话还没有发布主线。失败原因和重试入口见上方整理状态，原始对话仍可搜索读取。');
         } else {
             empty('这段对话还没有发布主线', '原始对话可通过 Seywo 搜索读取；主线将在整理后显示。');
         }
     }
     function renderMaintenance() {
+        const inProgress = maintenanceActive();
+        root.querySelector('[data-sync]').textContent = maintenanceProblem || storageFailed() ? '状态异常' : inProgress ? '' : (maintenanceStatus?.title || maintenanceLabels[maintenanceStatus?.state] || '');
         if (!maintenanceVisible()) {
             maintenanceBox.hidden = true;
             maintenanceBox.replaceChildren();
@@ -50,19 +104,22 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             maintenanceBox.removeAttribute('aria-busy');
             return;
         }
-        if (state.data && !state.data.version) renderEmptyMainline();
+        if (state.tab === 'chat' && state.data && !state.data.version) renderEmptyMainline();
         maintenanceBox.hidden = false; maintenanceBox.replaceChildren();
         maintenanceBox.dataset.state = maintenanceStatus?.state || 'unavailable';
         maintenanceBox.setAttribute('aria-busy', String(maintenanceSubmitting));
         const statusState = maintenanceStatus?.state || 'unavailable';
-        maintenanceBox.append(el('span', maintenanceStatus?.waiting_for_turn ? '…' : ['failed', 'partial', 'blocked', 'interrupted'].includes(statusState) ? '!' : '…', 'maintenance-mark'));
+        maintenanceBox.classList.toggle('is-progress', inProgress);
+        const mark = el('span', inProgress ? '' : ['failed', 'partial', 'blocked', 'interrupted'].includes(statusState) ? '!' : '…', 'maintenance-mark');
+        mark.setAttribute('aria-hidden', 'true');
+        maintenanceBox.append(mark);
         const copy = el('div', undefined, 'maintenance-copy');
         if (!state.chat) copy.append(el('small', '当前对话', 'muted'));
         const onlyStorage = storageFailed() && !['queued', 'running', 'failed', 'partial', 'blocked', 'interrupted'].includes(statusState);
         copy.append(el('span', onlyStorage ? '存储回收暂未完成' : maintenanceStatus?.title || maintenanceLabels[maintenanceStatus?.state] || '整理状态暂不可用'));
         if (storageFailed()) copy.append(el('small', '已发布主线正常可用；存储回收会在下次整理完成后重试。'));
         if (maintenanceStatus?.message) copy.append(el('small', maintenanceStatus.message));
-        if (maintenanceStatus?.stale_view || ['failed', 'partial', 'blocked', 'interrupted'].includes(maintenanceStatus?.state))
+        if (!inProgress && (maintenanceStatus?.stale_view || ['failed', 'partial', 'blocked', 'interrupted'].includes(statusState)))
             copy.append(el('small', '整理成功后会更新主线。'));
         if (maintenanceProblem) copy.append(el('small', maintenanceProblem));
         maintenanceBox.append(copy);
@@ -102,7 +159,8 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         renderMaintenance(); scheduleMaintenance();
         if (completed && generation === maintenanceGeneration) {
             maintenanceCompletionReloaded = true;
-            if (state.chat) await loadView(true);
+            if (state.tab === 'work') await loadWork();
+            else if (state.chat) await loadView(true);
             else await bootstrap(); // The exact host Chat may now have been imported.
         }
     }
@@ -146,6 +204,17 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (!doc.hidden) scheduleMaintenance();
     });
     function renderSettingsStatus(data) {
+        if (actions.readOnly) {
+            const model = data.effective_model || data.model;
+            const selection = data.backend === 'codex' && (!model || model === 'codex-default') ? 'Codex 默认模型' : model;
+            const values = el('dl', undefined, 'settings-values');
+            const row = (label, value) => values.append(el('dt', label), el('dd', value));
+            row('模型来源', data.backend === 'codex' ? 'Codex 当前配置' : '自定义模型 API');
+            row('模型', selection || '尚未配置');
+            if (data.backend === 'codex') row('思考强度', data.reasoning_effort === 'auto' || !data.reasoning_effort ? '自动' : data.reasoning_effort);
+            settingsBody.replaceChildren(values, el('p', '只读预览。可在 Codex 插件面板中修改模型设置。', 'muted'));
+            return;
+        }
         const source = el('select'); source.dataset.modelBackend = '';
         for (const [value, label] of [['codex', '使用 Codex 当前配置'], ['responses', '自定义模型 API']]) {
             const option = el('option', label); option.value = value; source.append(option);
@@ -155,6 +224,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         const model = el('input'); model.type = 'text'; model.placeholder = '模型名称'; model.value = data.backend === 'codex' ? '' : data.model || ''; model.dataset.modelName = '';
         const key = el('input'); key.type = 'password'; key.autocomplete = 'off'; key.placeholder = data.credential_configured ? '已保存，留空沿用' : 'API KEY'; key.dataset.modelKey = '';
         const form = el('form', undefined, 'model-settings-form');
+        form.id = 'seywo-model-form';
         const sourceLabel = el('label', '模型来源'); sourceLabel.append(source);
         const fields = el('div', undefined, 'model-settings-fields'); fields.dataset.apiFields = '';
         for (const [label, input] of [['端点', endpoint], ['模型', model], ['API KEY', key]]) { const l = el('label', label); l.append(input); fields.append(l); }
@@ -242,18 +312,21 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             endpoint.required = model.required = !native;
         };
         source.onchange = () => { showFields(); login.hidden = accountRefresh.hidden = true; }; showFields();
-        const actionRow = el('div', undefined, 'model-settings-actions');
-        const test = button('测试模型', undefined); test.dataset.modelTest = '';
-        const save = button('保存配置', undefined); save.dataset.modelSave = ''; save.type = 'submit';
+        const test = button('测试模型', undefined, 'btn-ghost'); test.dataset.modelTest = '';
+        const save = button('保存配置', undefined, 'btn-solid'); save.dataset.modelSave = ''; save.type = 'submit'; save.setAttribute('form', form.id);
         const login = button('连接 Codex 账号', undefined); login.dataset.codexLogin = ''; login.hidden = true;
         const accountRefresh = button('检查授权', undefined); accountRefresh.dataset.codexAccountRefresh = ''; accountRefresh.hidden = true;
-        actionRow.append(test, save, login, accountRefresh); const scope = el('p', '适用于本机所有项目和对话的 Seywo 整理任务。', 'muted');
+        settingsActions.replaceChildren(test, save);
+        settingsActions.hidden = false;
+        const scope = el('p', '适用于本机所有项目和对话的 Seywo 整理任务。', 'muted');
         scope.dataset.modelScope = '';
-        form.append(scope, sourceLabel, nativeInfo, nativeFields, fields, actionRow);
+        form.append(scope, sourceLabel, nativeInfo, nativeFields, fields, login, accountRefresh);
         const status = el('p', data.backend === 'codex'
             ? (data.configured ? '正在使用 Codex。' : '请更新并重新打开 Codex App。')
             : (data.configured ? (data.credential_configured ? '已配置，可供 Compact 使用。' : '还没有 API KEY。') : '尚未配置模型。'), 'muted');
-        status.dataset.modelStatus = ''; settingsBody.replaceChildren(status, form);
+        status.dataset.modelStatus = ''; status.setAttribute('role', 'status');
+        settingsBody.replaceChildren(form);
+        settingsActions.prepend(status);
         const accountAction = async action => {
             login.disabled = accountRefresh.disabled = true;
             try {
@@ -274,13 +347,19 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         login.onclick = () => accountAction('login');
         accountRefresh.onclick = () => accountAction('status');
         const run = async kind => {
-            test.disabled = save.disabled = source.disabled = nativeModel.disabled = nativeReasoning.disabled = true;
+            if (pendingModelAction || !form.reportValidity()) return;
+            const native = source.value === 'codex';
+            const args = {backend:source.value, endpoint:native ? '' : endpoint.value.trim(),
+                model:native ? nativeModel.value : model.value.trim(), api_key:native ? '' : key.value,
+                ...(native ? {reasoning_effort:nativeReasoning.value} : {})};
+            const controls = [test, save, source, nativeModel, nativeReasoning, endpoint, model, key];
+            for (const control of controls) control.disabled = true;
             try {
-                const native = source.value === 'codex';
-                const args = { backend: source.value, endpoint: native ? '' : endpoint.value.trim(), model: native ? nativeModel.value : model.value.trim(), api_key: native ? '' : key.value, ...(native ? {reasoning_effort: nativeReasoning.value} : {}) };
                 status.textContent = kind === 'test' ? '正在测试模型…' : '正在保存…';
-                const result = kind === 'test' ? await actions.modelTest?.(args) : await actions.modelSave?.(args);
-                if (!result) throw Error('unavailable');
+                const action = kind === 'test' ? actions.modelTest : actions.modelSave;
+                pendingModelAction = Promise.resolve(action(args));
+                const result = await pendingModelAction;
+                if (!result || (kind === 'save' && result.saved !== true)) throw Error('unconfirmed');
                 if (kind === 'test') {
                     login.hidden = accountRefresh.hidden = !(native && result.error === 'codex_auth_required' && actions.codexAccount);
                     const selected = result.model_info?.selected_model;
@@ -288,19 +367,33 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                     status.textContent = result.ok ? `连接成功${selected ? ' · ' + selected : ''}${effort ? ' · 思考强度：' + (effortLabels[effort] || effort) : ''}，本次仅调用 1 次模型。` : (result.message || '连接失败，请检查模型配置或 Codex 登录状态。');
                 }
                 else { status.textContent = '已保存，本机所有项目后续的 Seywo 整理将使用该配置。'; key.value = ''; key.placeholder = '已保存，留空沿用'; }
-            } catch { status.textContent = '模型设置暂时不可用，请稍后重试。'; }
-            finally { test.disabled = save.disabled = source.disabled = nativeModel.disabled = nativeReasoning.disabled = false; }
+            } catch {
+                status.textContent = kind === 'save' ? '保存失败，请核对配置后重试。' : '测试未完成，请检查配置后重试。';
+            } finally {
+                pendingModelAction = null;
+                for (const control of controls) control.disabled = false;
+            }
         };
-        test.onclick = () => void run('test');
+        test.onclick = () => run('test');
         form.onsubmit = event => { event.preventDefault(); void run('save'); };
     }
     async function loadSettings() {
-        if (!actions.modelStatus || settingsLoading) return;
-        settingsLoading = true;
+        const request = ++settingsRequest;
+        const current = () => settings.open && request === settingsRequest;
+        settingsActions.replaceChildren();
+        settingsActions.hidden = true;
         settingsBody.replaceChildren(el('p', '正在读取模型设置…', 'muted'));
-        try { renderSettingsStatus(await actions.modelStatus()); }
-        catch { settingsBody.replaceChildren(el('p', '模型设置暂时不可用。', 'muted')); }
-        finally { settingsLoading = false; }
+        if (pendingModelAction) {
+            settingsBody.replaceChildren(el('p', '正在等待上一次操作完成…', 'muted'));
+            await pendingModelAction.catch(() => {});
+            if (!current()) return;
+        }
+        try {
+            const data = await actions.modelStatus();
+            if (current()) renderSettingsStatus(data);
+        } catch {
+            if (current()) settingsBody.replaceChildren(el('p', '暂时无法读取模型设置。', 'muted'), button('重新读取', loadSettings, 'btn-ghost'));
+        }
     }
     function empty(text, subtitle = '') { content.replaceChildren(el('div', text, 'empty')); if (subtitle)
         content.append(el('p', subtitle, 'muted center')); }
@@ -313,139 +406,171 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         b.append(meta);
         return b;
     }
-    function icon(name) {
-        const icons = {
-            goal: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.4"/></svg>',
-            questions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 8 0 3 3v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z"/><path d="M5 8V5a1 1 0 0 1 1-1h8M10 10h6M10 14h6M10 18h4"/></svg>',
-            next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5l14 7-14 7Z"/><path d="M19 12h-5"/></svg>'
-        };
-        const span = el('span', undefined, 'section-icon');
-        span.innerHTML = icons[name] || icons.goal;
-        return span;
+    function chatNode(item, cls, title = item.title) {
+        if (!item.object_id) return el('span', title, cls);
+        const b = button(title, () => showNode(item.object_id), cls);
+        b.dataset.node = item.object_id;
+        b.title = `查看来源与详情 · ${item.title}`;
+        return b;
     }
-    function renderGroup(title, items, cls = '', kind = 'goal') {
-        const list = Array.isArray(items) ? items : [];
-        const section = el('section', undefined, 'focus ' + cls);
-        section.dataset.group = kind;
-        const heading = el('div', undefined, 'group-heading');
-        const label = el('div', undefined, 'group-label');
-        label.append(icon(kind), el('h2', title));
-        heading.append(label);
-        if (kind === 'goal') heading.append(el('span', 'Focus', 'group-meta'));
-        if (kind === 'questions') heading.append(el('span', `${list.length} 项`, 'group-meta'));
-        if (kind === 'next') heading.append(el('span', 'Next', 'group-meta'));
-        section.append(heading);
-        if (!list.length) {
-            const emptyText = kind === 'goal' ? '当前阶段暂无未完成目标'
-                : kind === 'questions' ? '暂无待解决事项' : '暂无下一步';
-            section.append(el('p', emptyText, 'focus-empty'));
-            return section;
+    function renderQueue(data, now) {
+        const fallback = [...(data.next_steps || []), ...(data.open_questions || [])];
+        const queue = data.queue ?? [...new Map(fallback.map(i => [i.id, {...i, resolved:i.status === 'resolved'}])).values()];
+        const primary = queue.find(i => !i.resolved);
+        if (!queue.length || !primary) now.append(el('div', queue.length ? '当前会话待办已全部闭环' : '当前会话暂无待办', 'queue-done-banner'));
+        if (!queue.length) return;
+        const list = el('div', undefined, 'queue-list');
+        const feedback = el('div'); feedback.setAttribute('role', 'status');
+        const chat = state.chat, epoch = state.chatEpoch;
+        const current = () => state.chat === chat && state.chatEpoch === epoch && state.tab === 'chat';
+        async function toggle(item) {
+            for (const b of list.querySelectorAll('[data-chk]')) b.disabled = true;
+            let failed = false;
+            try {
+                const result = await actions.toggleQueue({chat_id:chat, item_id:item.id, resolved:!item.resolved,
+                    base_version:data.version, override_revision:data.override_revision});
+                if (result?.error || result?.isError) throw Error('queue_write_failed');
+            } catch { failed = true; }
+            if (!current()) return;
+            await loadView(true);
+            if (failed && current()) {
+                notice.append(el('p','未能确认队列更改，请核对当前状态后重试。'));
+            }
         }
-        for (const item of list.slice(0, 3)) section.append(nodeButton(item, 'focus-node'));
-        if (kind === 'goal') {
-            const source = button('查看目标来源 ↗', () => showNode(list[0].object_id), 'source-link');
-            source.dataset.source = '';
-            section.append(source);
+        const draft = chat === state.currentChat && actions.fillComposer;
+        const transfer = draft || actions.copyTask;
+        async function fill(item, b) {
+            b.disabled = true;
+            try {
+                await transfer(item.title);
+                feedback.textContent = draft ? '已填入当前对话草稿' : '已复制到剪贴板';
+            } catch {
+                feedback.textContent = draft ? '未能确认草稿已填入，请检查输入框。' : '未能复制待办。';
+            } finally { b.disabled = false; }
         }
-        if (list.length > 3) {
-            const more = el('details', undefined, 'priority-more');
-            more.append(el('summary', `其余 ${list.length - 3} 项`));
-            for (const item of list.slice(3)) more.append(nodeButton(item, 'focus-node'));
-            section.append(more);
+        for (const item of queue) {
+            const block = el('div', undefined, 'queue-item' + (item === primary ? ' is-primary' : '') + (item.resolved ? ' is-done' : ''));
+            const row = el('div', undefined, 'queue-row'), main = el('div', undefined, 'queue-main');
+            const check = button('', () => toggle(item), 'chk');
+            check.dataset.chk = item.id; check.disabled = !actions.toggleQueue || !Number.isInteger(data.override_revision);
+            check.setAttribute('aria-pressed', String(item.resolved));
+            check.setAttribute('aria-label', `${item.resolved ? '恢复未完成' : '标为已完成'} · ${item.title}`);
+            if (item === primary) main.append(el('div', '下一步', 'queue-kicker'));
+            main.append(chatNode(item, 'queue-title'));
+            if (item.note && !item.resolved) main.append(el('div', item.note, 'queue-sub'));
+            row.append(check, main);
+            if (item === primary && transfer) {
+                const go = button(draft ? '↗' : '复制', () => fill(item, go), 'queue-go'); go.dataset.fill = item.id;
+                go.title = draft ? '填入当前对话草稿' : '复制到剪贴板';
+                go.setAttribute('aria-label', go.title); row.append(go);
+            }
+            block.append(row); list.append(block);
         }
-        return section;
+        now.append(list, feedback);
+    }
+    function chatStep(phase, details, active) {
+        const step = el('details', undefined, 'step' + (active ? ' is-active' : ''));
+        const summary = el('summary'), body = el('div', undefined, 'step-body'), top = el('div', undefined, 'step-top');
+        const date = Number.isFinite(details.time) ? new Date(details.time * 1000) : null;
+        const stamp = date ? date.toLocaleString('zh-CN', {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}) : '';
+        top.append(el('span', phase.title, 'step-title'), el('span', [stamp, active ? '当前' : ''].filter(Boolean).join(' · '), 'time-stamp'));
+        body.append(top);
+        if (details.summary) body.append(el('div', details.summary, 'step-sub'));
+        if (details.rule) {
+            const rule = el('div', undefined, 'rule-line');
+            rule.append(el('span', '约定', 'rule-pill'), el('span', details.rule.title)); body.append(rule);
+        }
+        const chev = el('span', '›', 'chev'); chev.setAttribute('aria-hidden', 'true'); summary.append(body, chev);
+        const evidence = el('div', undefined, 'evidence-line');
+        const refs = [...(details.evidence || [])];
+        if (details.rule && !refs.some(i => i.id === details.rule.id)) refs.push(details.rule);
+        for (const item of refs) {
+            if (evidence.childNodes.length) evidence.append(el('span', '·', 'ev-sep'));
+            evidence.append(chatNode(item, 'ev-chip'));
+        }
+        step.append(summary);
+        if (refs.length) {
+            evidence.setAttribute('role', 'group');
+            evidence.setAttribute('aria-label', '阶段要点');
+            step.append(evidence);
+        }
+        const actions = el('div', undefined, 'phase-actions');
+        const records = button('查看阶段明细', () => openRecords(phase.id), 'phase-link');
+        records.dataset.phase = phase.id;
+        records.setAttribute('aria-haspopup', 'dialog');
+        actions.append(records);
+        step.append(actions);
+        return step;
+    }
+    function chatBranches(phase, branches) {
+        const group = el('div'), boxes = el('div'); boxes.hidden = true;
+        const label = () => `${boxes.hidden ? '▸ 展开' : '▾ 收起'} ${branches.length} 条支线`;
+        const toggle = button(label(), () => {
+            boxes.hidden = !boxes.hidden; toggle.textContent = label(); toggle.setAttribute('aria-expanded', String(!boxes.hidden));
+        }, 'branch-btn'); toggle.setAttribute('aria-expanded', 'false');
+        for (const branch of branches) {
+            const box = el('div', undefined, 'branch-box');
+            const b = button(branch.title, () => openRecords(phase.id, branch.id), 'branch-title'); b.dataset.branch = branch.id;
+            box.append(b);
+            if (branch.goal) box.append(el('div', branch.goal, 'branch-note'));
+            if (branch.resolve_when) box.append(el('div', `结束条件 · ${branch.resolve_when}`, 'branch-note'));
+            boxes.append(box);
+        }
+        group.append(toggle, boxes); return group;
     }
     function renderMainline(data) {
-        content.replaceChildren();
-        const mainlineColumn = el('section', undefined, 'mainline-column');
-        const heading = el('div', undefined, 'section-head mainline-head');
-        const title = el('div', undefined, 'mainline-title');
-        title.append(el('span', 'CONVERSATION SPINE', 'eyebrow'), el('h2', '对话主线'));
-        const phaseCount = data.phases?.length || 0;
-        const branchCount = data.branches?.length || 0;
-        heading.append(title, el('span', `共 ${phaseCount} 个阶段 · ${branchCount} 条支线`, 'muted'));
-        mainlineColumn.append(heading);
-        const line = el('div', undefined, 'mainline');
-        for (const phase of data.phases) {
-            const row = el('div', undefined, 'stage-row');
-            const b = button('', () => openRecords(phase.id), 'phase');
-            b.append(el('span', phase.title));
-            b.dataset.phase = phase.id;
-            b.setAttribute('aria-expanded', 'false');
-            if (phase.id === data.focus?.phase_id) {
-                b.classList.add('current');
-                b.append(el('small', '当前阶段', 'focus-tag'));
-            }
-            row.append(b);
-            const branches = data.branches.filter(x => x.phase_id === phase.id);
-            if (branches.length) {
-                const disclosure = el('details', undefined, 'branch-list');
-                if (phase.id === data.focus?.phase_id) disclosure.open = true;
-                disclosure.append(el('summary', `${disclosure.open ? '收起' : '展开'} ${branches.length} 条支线`));
-                for (const branch of branches) {
-                    const resolved = ['resolved', 'done', 'completed'].includes(branch.status || branch.state);
-                    const bb = button('', () => openRecords(phase.id, branch.id), 'branch' + (resolved ? ' resolved' : ''));
-                    bb.dataset.branch = branch.id;
-                    if (resolved) bb.append(el('span', '✓', 'branch-check'));
-                    bb.append(el('span', branch.title));
-                    disclosure.append(bb);
-                }
-                disclosure.ontoggle = () => { disclosure.querySelector('summary').textContent = `${disclosure.open ? '收起' : '展开'} ${branches.length} 条支线`; };
-                row.append(disclosure);
-            }
-            line.append(row);
+        const now = el('section', undefined, 'now-section');
+        const goal = el('div', undefined, 'goal-line'), text = el('div', undefined, 'goal-text');
+        for (const item of data.goals || []) {
+            if (text.childNodes.length) text.append(' · ');
+            text.append(chatNode(item, 'goal-link'));
         }
-        if (!data.phases.length) line.append(el('p', '主线正在整理中', 'muted'));
-        mainlineColumn.append(line);
-        content.append(mainlineColumn);
-        const sideColumn = el('aside', undefined, 'side-column');
-        const goals = renderGroup('当前目标', data.goals, 'goals focus-primary', 'goal');
-        if (goals) sideColumn.append(goals);
-        const questions = renderGroup('待解决', data.open_questions, 'open-questions', 'questions');
-        if (questions) sideColumn.append(questions);
-        const nextSteps = renderGroup('下一步', data.next_steps, 'next-steps', 'next');
-        if (nextSteps) sideColumn.append(nextSteps);
-        content.append(sideColumn);
-        const records = el('section', undefined, 'records');
-        records.dataset.records = '';
-        records.hidden = true;
-        // Keep stage details with the conversation spine. They are an on-demand
-        // drill-down, not a third full-width section of the dashboard.
-        mainlineColumn.append(records);
+        if (!text.childNodes.length) text.textContent = '尚未记录目标';
+        goal.append(el('span','目标','micro-label'), text); now.append(goal); renderQueue(data, now);
+        const section = el('section'), heading = el('div', undefined, 'sec-head'), phases = data.phases || [];
+        heading.append(el('span', '对话主线', 'sec-title'), el('span', `${phases.length} 阶段`, 'sec-meta'));
+        const spine = el('div', undefined, 'spine mainline'), hidden = Math.max(0, phases.length - 3);
+        const byPhase = new Map();
+        for (const branch of data.branches || []) {
+            if (!byPhase.has(branch.phase_id)) byPhase.set(branch.phase_id, []);
+            byPhase.get(branch.phase_id).push(branch);
+        }
+        function draw(expanded) {
+            spine.replaceChildren();
+            if (hidden) {
+                const fold = button('', () => draw(!expanded), 'fold-btn'); fold.id = 'btn-fold';
+                fold.append(el('span', `${expanded ? '收起' : '展开'}更早的 ${hidden} 个阶段`), el('span', expanded ? '↑' : '↓'));
+                fold.setAttribute('aria-expanded', String(expanded)); spine.append(fold);
+            }
+            for (const phase of phases.slice(expanded ? 0 : hidden)) {
+                spine.append(chatStep(phase, data.phase_details?.[phase.id] || {}, data.focus?.phase_id === phase.id));
+                if (byPhase.has(phase.id)) spine.append(chatBranches(phase, byPhase.get(phase.id)));
+            }
+            if (!phases.length) spine.append(el('p', '主线正在整理中', 'muted'));
+        }
+        draw(false);
+        section.append(heading, spine, work.memoryDrawer(data)); content.replaceChildren(now, section);
     }
     async function openRecords(phase, branch = null) {
         state.phase = phase; state.branch = branch; state.offset = 0;
-        state.recordsOpen = true;
+        phaseDialog.querySelector('#phase-dialog-title').textContent = branch
+            ? state.data.branches.find(item => item.id === branch)?.title || '支线明细' : '阶段明细';
+        if (!phaseDialog.open) phaseDialog.showModal();
         await loadRecords();
     }
     async function loadRecords() {
-        const box = content.querySelector('[data-records]');
-        if (!box || !state.chat || !state.recordsOpen) return;
-        const token = ++state.epoch;
-        box.hidden = false;
+        if (!state.chat || !phaseDialog.open) return;
+        const box = recordsBody;
+        const token = ++recordsEpoch;
+        const current = () => token === recordsEpoch && phaseDialog.open;
         box.setAttribute('aria-busy', 'true');
         box.replaceChildren(el('p', '正在读取阶段明细…', 'muted'));
-        for (const b of content.querySelectorAll('[data-phase]')) {
-            const selected = b.dataset.phase === state.phase;
-            b.classList.toggle('selected', selected);
-            b.setAttribute('aria-expanded', String(selected));
-        }
         try {
             const data = await call({ view: 'narrative', chat_id: state.chat, version: state.version,
                 phase_id: state.phase, branch_id: state.branch, offset: state.offset, limit: 20 });
-            if (token !== state.epoch) return;
+            if (!current()) return;
             if (data.error) throw Error('records_unavailable');
             box.replaceChildren();
-            const heading = el('div', undefined, 'section-head');
-            heading.append(el('h2', state.branch
-                ? state.data.branches.find(b => b.id === state.branch)?.title || '支线明细' : '阶段明细'));
-            heading.append(button('收起', () => {
-                state.recordsOpen = false; state.epoch++; box.hidden = true;
-                for (const b of content.querySelectorAll('[data-phase]')) {
-                    b.classList.remove('selected'); b.setAttribute('aria-expanded', 'false');
-                }
-            }, 'more'));
-            box.append(heading);
             for (const item of data.results) box.append(nodeButton(item));
             if (!data.results.length) box.append(el('p', '此处还没有节点', 'muted'));
             if (state.offset || data.retrieval?.has_more) {
@@ -458,26 +583,27 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                 box.append(row);
             }
         } catch {
-            if (token === state.epoch) {
+            if (current()) {
                 box.replaceChildren(el('p', '暂时无法读取阶段明细。', 'muted'));
                 box.append(button('重试', loadRecords, 'more'));
             }
         } finally {
-            if (token === state.epoch) box.removeAttribute('aria-busy');
+            if (current()) box.removeAttribute('aria-busy');
         }
     }
-    async function showNode(objectId) {
-        const token = ++state.drawerEpoch, chat = state.chat;
-        drawer.hidden = false;
+    async function showNode(objectId, chat = state.chat) {
+        const token = ++state.drawerEpoch;
+        if (!drawer.open) drawer.showModal();
+        const current = () => token === state.drawerEpoch && drawer.open;
         detail.replaceChildren(el('p', '正在定位来源…', 'muted'));
         try {
             const data = await call({ view: 'node', object_id: objectId });
-            if (token !== state.drawerEpoch)
+            if (!current())
                 return;
             const node = data.results?.[0]?.item;
             if (!node)
                 throw Error('not_found');
-            detail.replaceChildren(el('p', '节点与来源', 'eyebrow'), el('h2', node.title || '记录'));
+            detail.replaceChildren(el('h2', node.title || '记录'));
             if (node.content && node.content !== node.title)
                 detail.append(el('p', node.content, 'node-content'));
             const refs = node.evidence || [];
@@ -492,13 +618,13 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                 detail.append(section);
                 let loaded = false, loading = false, next = ref.start;
                 async function readPart() {
-                    if (loading || token !== state.drawerEpoch)
+                    if (loading || !current())
                         return;
                     loading = true;
                     box.replaceChildren(el('p', '正在读取原文…', 'muted'));
                     try {
                         const source = await call({ view: 'source', chat_id: chat, event_id: ref.event_id, snapshot_id: ref.snapshot_id, start: next, end: Math.min(ref.end, next + 4000) });
-                        if (token !== state.drawerEpoch)
+                        if (!current())
                             return;
                         if (source.error || typeof source.text !== 'string')
                             throw Error('source_unavailable');
@@ -511,7 +637,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                         }
                     }
                     catch {
-                        if (token === state.drawerEpoch) {
+                        if (current()) {
                             box.replaceChildren(el('p', '这处原文暂时无法读取。'));
                             box.append(button('重试', readPart, 'more'));
                         }
@@ -529,12 +655,11 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                 detail.append(el('p', `另有 ${refs.length - 12} 处来源，可通过 Seywo 来源工具继续定位。`, 'muted'));
         }
         catch {
-            if (token === state.drawerEpoch)
+            if (current())
                 detail.replaceChildren(el('p', '暂时无法读取这个节点的来源。'));
         }
     }
     state.drawerEpoch = 0;
-    root.querySelector('[data-close]').onclick = () => { drawer.hidden = true; state.drawerEpoch++; };
     async function loadView(preserve = false) {
         if (!state.chat) return;
         const token = ++state.epoch;
@@ -544,8 +669,11 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             const data = await call({ view: 'mainline', chat_id: state.chat });
             if (token !== state.epoch) return;
             if (data.error) throw Error('mainline_unavailable');
+            if (state.version !== data.version) dismissReaders();
             state.version = data.version;
             state.data = data;
+            root.querySelector('[data-phase-count]').textContent = String(data.phases?.length ?? 0);
+            root.querySelector('[data-compacts]').textContent = Number.isInteger(data.compact_count) ? `已记录 ${data.compact_count} 次压缩` : '';
             if (!data.version) {
                 renderEmptyMainline();
                 return;
@@ -561,22 +689,20 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         }
     }
     function populateChats() {
-        const select = root.querySelector('[data-chat]');
-        select.replaceChildren(el('option', '选择一个 Chat'));
-        select.firstChild.value = '';
-        for (const c of state.chats) {
-            const option = el('option', `${c.title} · ${c.chat_id.slice(0, 8)}`);
-            option.value = c.chat_id;
-            select.append(option);
+        const list = root.querySelector('[data-chat-list]');
+        list.replaceChildren();
+        const chats = [...state.chats];
+        if (state.chat && !chats.some(c => c.chat_id === state.chat)) chats.unshift({chat_id:state.chat, title:'指定对话'});
+        for (const chat of chats) {
+            const active = chat.chat_id === state.chat;
+            const row = button('', () => selectChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
+            row.dataset.chatId = chat.chat_id;
+            row.setAttribute('aria-pressed', String(active));
+            row.append(el('span',chat.title || '未命名对话'));
+            if (active) row.append(el('small','当前'));
+            list.append(row);
         }
-        // An explicit imported Chat may be outside the currently loaded picker page.
-        if (state.chat && !state.chats.some(c => c.chat_id === state.chat)) {
-            const option = el('option', `指定对话 · ${state.chat.slice(0, 8)}`);
-            option.value = state.chat;
-            select.append(option);
-        }
-        select.value = state.chat;
-        chatSwitcher.open = !state.chat;
+        if (!chats.length) list.append(el('p','暂无已收录的对话','muted'));
         root.querySelector('[data-more-chats]').hidden = !state.chatPage?.has_more;
     }
     async function loadMoreChats() {
@@ -604,12 +730,16 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         }
     }
     async function selectChat(chat) {
-        resetMaintenance();
+        state.tab = 'chat';
+        setTab('chat');
+        work.dismiss(); resetMaintenance();
         state.chat = chat;
         state.version = null; state.phase = null; state.branch = null; state.offset = 0;
-        state.recordsOpen = false; state.data = null;
-        chatSwitcher.open = !chat;
-        state.drawerEpoch++; drawer.hidden = true;
+        state.data = null;
+        if (chatSwitcher.open) chatSwitcher.close();
+        root.querySelector('[data-compacts]').textContent = '';
+        root.querySelector('[data-phase-count]').textContent = '';
+        dismissReaders();
         state.chatEpoch++; state.epoch++;
         content.removeAttribute('aria-busy'); clearNotice(); populateChats();
         if (!chat) {
@@ -625,10 +755,9 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         // read captured an older version. Legacy receipts need one bounded reload.
         if (!Number.isInteger(publishedVersion) || (state.data?.version ?? 0) < publishedVersion) {
             maintenanceCompletionReloaded = true;
-            await loadView(true);
+            if (state.tab === 'chat') await loadView(true);
         }
     }
-    root.querySelector('[data-chat]').onchange = e => selectChat(e.target.value);
     root.querySelector('[data-more-chats]').onclick = loadMoreChats;
     async function bootstrap() {
         resetMaintenance();
@@ -636,8 +765,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         const token = ++state.bootstrapEpoch;
         state.epoch++;
         state.chatEpoch++;
-        state.drawerEpoch++;
-        drawer.hidden = true;
+        dismissReaders();
         clearNotice();
         try {
             const data = await call({ view: 'chats', offset: 0, limit: 20 });
@@ -654,6 +782,11 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             state.chatPage = data.retrieval;
             populateChats();
             root.querySelector('[data-project]').textContent = data.project_name || '项目记忆';
+            tabs.hidden = false; exportButton.hidden = false; chatTrigger.hidden = false;
+            if (state.tab === 'work') {
+                await Promise.all([selectTab('work'), startMaintenance(state.chat || state.currentChat || '')]);
+                return;
+            }
             if (!state.chat && data.current_chat_id) {
                 empty('当前对话尚未收录', '整理当前对话后会在这里显示。也可以从上方查看项目中的其他对话。');
                 await startMaintenance(data.current_chat_id);
@@ -709,14 +842,20 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         };
     }
     async function open(info={}){
+        work.dismiss(); tabs.hidden = true; exportButton.hidden = true;
+        state.tab = info.initial_view || 'chat'; state.data = null;
         resetMaintenance();state.currentChat=info.current_chat_id||'';
-        state.epoch++;state.chatEpoch++;state.bootstrapEpoch++;state.drawerEpoch++;
-        state.chat=info.chat_id||'';state.version=null;drawer.hidden=true;
+        state.epoch++;state.chatEpoch++;state.bootstrapEpoch++;
+        state.chat=info.chat_id||'';state.version=null;dismissReaders();
         content.removeAttribute('aria-busy');clearNotice();
         const reconnect=info.state==='reconnect_required';
         root.querySelector('[data-refresh]').hidden=reconnect;
-        chatSwitcher.hidden=reconnect;
-        settings.hidden=reconnect || !actions.modelStatus;
+        if (chatSwitcher.open) chatSwitcher.close();
+        chatTrigger.hidden = true;
+        setTab(state.tab);
+        for (const key of ['compacts','work-count','phase-count']) root.querySelector(`[data-${key}]`).textContent = '';
+        if (settings.open) settings.close();
+        settingsTrigger.hidden=reconnect || !actions.modelStatus;
         if(reconnect){
             root.querySelector('[data-project]').textContent='项目记忆';
             empty('需要重新连接 Seywo','项目已变更。请重新连接 Seywo 插件；也可以重启 Codex 后再打开当前项目。');
@@ -729,8 +868,17 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         await bootstrap();
         if(info.initialized && token===state.bootstrapEpoch){notice.replaceChildren(el('p','项目记忆已启用'));}
     }
-    root.querySelector('[data-refresh]').onclick = actions.openCurrent ? ()=>reopen() : bootstrap;
-    settings.ontoggle = () => { if (settings.open) void loadSettings(); };
+    root.querySelector('[data-refresh]').onclick = () => tabs.hidden && actions.openCurrent ? reopen() : bootstrap();
+    settingsTrigger.onclick = () => {
+        settings.showModal();
+        void loadSettings();
+    };
+    settings.querySelector('[data-close-settings]').onclick = () => settings.close();
+    settings.addEventListener('close', () => {
+        if (settings.open) return;
+        settingsBody.replaceChildren();
+        settingsActions.replaceChildren();
+    });
     await open(initial);
     return { refresh: bootstrap, selectChat, open, state };
 }

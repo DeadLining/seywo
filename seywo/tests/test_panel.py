@@ -74,7 +74,7 @@ def test_plugin_advertises_self_contained_app_and_tiny_render_result(setup):
     async def check():
         tools = {t.name: t for t in await server.list_tools()}
         meta = tools['seywo_open'] .meta
-        assert meta['ui']['resourceUri'].startswith('ui://')
+        assert meta['ui']['resourceUri'] == meta['openai/outputTemplate'] == 'ui://seywo/panel.html'
         assert meta['openai/ui']['entrypoints'] == [{'type': 'thread'}]
         assert tools['seywo_open'].title == 'Seywo'
         assert tools['seywo_panel_data'].meta['ui']['visibility'] == ['app']
@@ -83,6 +83,12 @@ def test_plugin_advertises_self_contained_app_and_tiny_render_result(setup):
         assert 'Seywo' in resources[0].content
         assert '<script src="http' not in resources[0].content
         assert resources[0].meta['ui']['csp']['connectDomains'] == []
+        # Saved Chat entries may still request a previously advertised address.
+        for revision in range(1, 15):
+            cached = await server.read_resource(f'ui://seywo/panel-v{revision}.html')
+            assert cached[0].content == resources[0].content
+            assert cached[0].meta == resources[0].meta
+            assert cached[0].mime_type == resources[0].mime_type
         result = await server.call_tool('seywo_open', {})
         assert len(result.content[0].text.encode()) < 1000
         assert result.structuredContent['model_calls'] == 0
@@ -262,3 +268,39 @@ def test_open_explicit_chat_retains_admission_validation_error(tmp_path, monkeyp
         with pytest.raises(ToolError, match='nonhuman_subagent_source'):
             await server.call_tool('seywo_open', {'chat_id': 'internal-chat'})
     asyncio.run(check())
+
+
+def test_continuation_edits_are_durable_and_compare_versions(setup):
+    from seywo.panel_work import amend_continuation, continuation, work_view
+    store, *_, view = publish(setup)
+    text = 'src/设备复用.ts'
+    def write(group, item, text, remove=False):
+        data = continuation(store, 'chat')
+        return amend_continuation(store, 'chat', data['version'], data['override_revision'], group, item, text, remove)
+    write('files', '', text)
+    data = continuation(store, 'chat')
+    assert text in data['files']
+    with pytest.raises(ValueError, match='version_conflict'):
+        amend_continuation(store, 'chat', view['version'], 0, 'files', '', text, False)
+    row = next(item for item in data['editable'] if item['text'] == text)
+    write('files', row['id'], 'src/升级.ts')
+    assert continuation(store, 'chat')['files'] == ['src/升级.ts']
+    write('files', row['id'], '', True)
+    assert continuation(store, 'chat')['files'] == []
+    assert work_view(store)['rows'] == []
+    with pytest.raises(ValueError, match='unknown_chat'):
+        work_view(store, 'another-chat')
+
+
+def test_reconfirming_an_unchanged_result_preserves_its_report_date():
+    from seywo.compact_pipeline import _apply_change
+    def turns(event):
+        return [{'turn_id':event, 'sources':[{'role':'assistant','event_id':event,'snapshot_id':'s','start':0,'end':5}]}]
+    change = {'operation':'new','turn_indexes':[0],'attribution':'assistant','type':'action',
+              'title':'已完成验签','open':False}
+    doc = {'items':[]}
+    item, _, _ = _apply_change(doc, change, turns('first'), None, 'task', 0)
+    _apply_change(doc, {**change,'operation':'update'}, turns('repeat'), item['id'], 'task', 1)
+    assert item['progress_event_id'] == 'first'
+    _apply_change(doc, {**change,'operation':'update','title':'正在重新验签','open':True}, turns('reopen'), item['id'], 'task', 2)
+    assert item['progress_event_id'] == 'reopen'

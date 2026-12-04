@@ -2,11 +2,11 @@
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 const frame = document.querySelector('iframe');
 const status = document.querySelector('[data-status]');
-const bridge = new AppBridge(null, { name: 'Seywo UI verification host', version: '1' }, { serverTools: {}, logging: {} }, { hostContext: { theme: 'light', displayMode: 'inline', availableDisplayModes: ['inline'] } });
+const bridge = new AppBridge(null, { name: 'Seywo UI verification host', version: '1' }, { serverTools: {}, logging: {}, experimental: {'seywo/read-only': {}} }, { hostContext: { theme: 'light', displayMode: 'inline', availableDisplayModes: ['inline'] } });
 bridge.oncalltool = async ({ name, arguments: args }) => {
-    if (name !== 'seywo_panel_data')
+    if (!['seywo_panel_data', 'seywo_model_status'].includes(name))
         throw new Error('read_only_tools_only');
-    const response = await fetch('/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+    const response = await fetch(name === 'seywo_model_status' ? '/model-status' : '/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
     if (!response.ok)
         throw new Error('read_failed');
     return response.json();
@@ -14,7 +14,7 @@ bridge.oncalltool = async ({ name, arguments: args }) => {
 bridge.oninitialized = async () => {
     status.textContent = 'MCP Apps 已连接 · 本地只读预览';
     await bridge.sendToolInput({ arguments: {} });
-    await bridge.sendToolResult({ content: [], structuredContent: { chat_id: null, model_calls: 0 } });
+    await bridge.sendToolResult({ content: [], structuredContent: { chat_id: new URLSearchParams(location.search).get('chat'), initial_view: 'chat', model_calls: 0 } });
 };
 await bridge.connect(new PostMessageTransport(frame.contentWindow, frame.contentWindow));
 frame.src = '/panel';

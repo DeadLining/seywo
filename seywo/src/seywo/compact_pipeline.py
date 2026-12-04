@@ -156,6 +156,7 @@ def _apply_change(doc, change, turns, target_id, task_id, ordinal, *, locks=()):
                 "dependencies": [], "turn_id": turns[change["turn_indexes"][0]]["turn_id"], "hidden": False,
                 "origin": "compact_model", "user_confirmed": False,
                 "status": "open" if change["open"] else "resolved"}
+        node["progress_event_id"] = evidence[-1]["event_id"]
         doc["items"].append(node)
         return node, None, []
     if operation == "new":
@@ -164,6 +165,7 @@ def _apply_change(doc, change, turns, target_id, task_id, ordinal, *, locks=()):
                 "content": change["title"], "attribution": attr, "scope": "chat", "evidence": evidence,
                 "dependencies": [], "turn_id": turns[change["turn_indexes"][0]]["turn_id"], "hidden": False,
                 "origin": "compact_model", "user_confirmed": False, "status": "open" if change["open"] else "resolved"}
+        node["progress_event_id"] = evidence[-1]["event_id"]
         doc["items"].append(node)
         return node, None, []
     target = items[target_id]
@@ -189,7 +191,10 @@ def _apply_change(doc, change, turns, target_id, task_id, ordinal, *, locks=()):
             target["title"] = change["title"]
             if "content" not in _locked_fields(locks, "item", target_id):
                 target["content"] = change["title"]
-    target["status"] = "open" if change["open"] else "resolved"
+    status = "open" if change["open"] else "resolved"
+    if target.get("status") != status or target.get("title") != prior_title:
+        target["progress_event_id"] = evidence[-1]["event_id"]
+    target["status"] = status
     return None, target, absorbed
 
 

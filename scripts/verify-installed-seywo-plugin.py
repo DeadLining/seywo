@@ -110,7 +110,7 @@ def verify(project, host_chat=None, host_binary="codex"):
                 assert server['runtimeStatus'] == 'connected'
             assert server.get('tools'), {'fields': sorted(server)}
             tools = server['tools']
-            assert len(tools) == 19
+            assert len(tools) == 21
             metadata = tools['seywo_open']['_meta']
             assert metadata['openai/ui']['entrypoints'] == [{'type': 'thread'}]
             assert tools['seywo_panel_data']['_meta']['ui']['visibility'] == ['app']

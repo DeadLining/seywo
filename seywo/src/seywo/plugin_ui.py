@@ -19,21 +19,22 @@ from .codex_runtime import (list_models as list_codex_models, error_message,
                             account_status as codex_account_status)
 from .store import Store
 
-# Bump the resource URI when the self-contained app shell changes materially.
-# Codex may retain an MCP App resource by URI for the lifetime of a Chat, so
-# reusing panel-v1.html would keep an already-open Chat on the previous DOM
-# even after the plugin files have been reinstalled.
-RESOURCE_URI = 'ui://seywo/panel-v11.html'
+# Chat entries retain this URI across plugin updates.
+RESOURCE_URI = 'ui://seywo/panel.html'
+_CACHED_PANEL_URIS = tuple(f'ui://seywo/panel-v{n}.html' for n in range(1, 15))
 
 
 def register_panel(server, resolve_config, initialize_bound):
     readonly = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 
-    @server.resource(RESOURCE_URI, name='Seywo', mime_type='text/html;profile=mcp-app',
-                     meta={'ui': {'prefersBorder': False, 'csp': {'connectDomains': [], 'resourceDomains': []}},
-                           'openai/widgetDescription': '项目对话主线、当前重点与按需原文回溯'})
     def seywo_panel_resource() -> str:
         return (Path(__file__).resolve().parents[2] / 'ui' / 'panel.html').read_text(encoding='utf-8')
+
+    for uri in (RESOURCE_URI, *_CACHED_PANEL_URIS):
+        server.resource(uri, name='Seywo', mime_type='text/html;profile=mcp-app',
+                        meta={'ui': {'prefersBorder': False, 'permissions': {'clipboardWrite': {}},
+                                     'csp': {'connectDomains': [], 'resourceDomains': []}},
+                              'openai/widgetDescription': '项目对话主线、当前重点与按需原文回溯'})(seywo_panel_resource)
 
     @server.tool(title='Seywo',
                  annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
@@ -77,6 +78,7 @@ def register_panel(server, resolve_config, initialize_bound):
                     store.require_human_chat(chat_id)
                 identity, default = current_chat(store, server.get_context())
                 info = {'project_root': store.config['project_root'], 'chat_id': chat_id or default,
+                        'initial_view': 'chat',
                         'project_name': project_label(path.parent.parent),
                         'current_chat_id': identity, 'model_calls': 0}
                 if initialized:
@@ -195,10 +197,33 @@ def register_panel(server, resolve_config, initialize_bound):
             selected = maintenance_chat(store, chat_id)
         return serialize(await asyncio.to_thread(retry, config, selected))
 
+    @server.tool(annotations=app_only_write, structured_output=False,
+                 meta={'ui': {'visibility': ['app']}})
+    async def seywo_edit_continuation(chat_id: str, base_version: int, override_revision: int,
+                                      group: Literal['decisions', 'excluded', 'files'], item_id: str = '',
+                                      text: str = '', remove: bool = False) -> str:
+        """Apply an explicit user edit to the selected chat at its displayed revision."""
+        from .panel_work import amend_continuation
+        path = await resolve_config(server.get_context())
+        with Store(load_config(path)) as store:
+            return serialize(amend_continuation(store, chat_id, base_version, override_revision,
+                                                group, item_id, text, remove))
+
+    @server.tool(annotations=app_only_write, structured_output=False,
+                 meta={'ui': {'visibility': ['app']}})
+    async def seywo_toggle_queue(chat_id: str, item_id: str, resolved: bool,
+                                 base_version: int, override_revision: int) -> str:
+        """Save one explicit queue checkmark at the user's displayed chat revision."""
+        from .panel_queue import toggle_queue
+        path = await resolve_config(server.get_context())
+        with Store(load_config(path)) as store:
+            return serialize(toggle_queue(store, chat_id=chat_id, item_id=item_id, resolved=resolved,
+                                          base_version=base_version, override_revision=override_revision))
+
     @server.tool(annotations=readonly, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
     async def seywo_panel_data(
-        view: Literal['chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
+        view: Literal['work', 'work_history', 'continuation', 'chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
         chat_id: str | None = None, version: int | None = None,
         phase_id: str | None = None, branch_id: str | None = None,
         object_id: str | None = None, event_id: str | None = None,
@@ -209,7 +234,15 @@ def register_panel(server, resolve_config, initialize_bound):
         path = await resolve_config(server.get_context())
         with Store(load_config(path), read_only=True) as store, snapshot(store):
             panel = Panel(store)
-            if view == 'maintenance':
+            if view in {'work', 'work_history'}:
+                from .panel_work import work_view
+                result = work_view(store, chat_id, history=view == 'work_history')
+            elif view == 'continuation':
+                from .panel_work import continuation
+                if not chat_id:
+                    raise ValueError('chat_id_required')
+                result = continuation(store, chat_id)
+            elif view == 'maintenance':
                 from .maintenance_status import read
                 result = read(store.config, maintenance_chat(store, chat_id), db=store.db)
             elif view == 'chats':
@@ -220,6 +253,12 @@ def register_panel(server, resolve_config, initialize_bound):
                 if chat_id is None:
                     raise ValueError('chat_id_required')
                 result = panel.mainline(chat_id)
+                # Receipts are pruned; count actual Compact markers in each current source.
+                result['compact_count'] = store.db.execute(
+                    "SELECT count(*) FROM source_segments s JOIN snapshot_fragments f "
+                    "ON f.snapshot_id=s.head_snapshot WHERE s.chat_id=? AND f.kind='compacted'",
+                    (chat_id,),
+                ).fetchone()[0]
             elif view == 'node':
                 if object_id is None:
                     raise ValueError('object_id_required')

@@ -15,6 +15,10 @@ const narrative = { chat_id: 'chat-a', version: 7, head_version: 7, selected_pha
     retrieval: { has_more: false } };
 function fixture() {
     const dom = new JSDOM('<main id="root"></main>', { url: 'https://seywo.test', pretendToBeVisual: true });
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+        showModal() { this.open = true; },
+        close() { this.open = false; },
+    });
     const calls = [];
     const call = async (args) => {
         calls.push(args);
@@ -48,9 +52,8 @@ test('requires explicit Chat selection, then shows focused narrative and evidenc
     await tick();
     assert.match(f.root.textContent, /选择一个 Chat/);
     assert.equal(f.calls.filter(c => c.view === 'narrative').length, 0);
-    const select = f.root.querySelector('[data-chat]');
-    select.value = 'chat-a';
-    select.dispatchEvent(new f.dom.window.Event('change'));
+    f.root.querySelector('[data-open-chats]').click();
+    f.root.querySelector('[data-chat-id="chat-a"]').click();
     await tick();
     assert.match(f.root.textContent, /完成插件安装/);
     f.root.querySelector('[data-node]').click();
@@ -62,7 +65,7 @@ test('opens the current mainline without version or stage history requests', asy
     const f = fixture();
     await mountPanel(f.root, f.call, { chat_id: 'chat-a' });
     assert.deepEqual(f.calls.map(c => c.view), ['chats', 'maintenance', 'mainline']);
-    assert.match(f.root.textContent, /当前目标/);
+    assert.equal(f.root.querySelector('.goal-line .micro-label').textContent, '目标');
     assert.match(f.root.textContent, /对话主线/);
     assert.doesNotMatch(f.root.textContent, /Compact|阶段记录|查看版本|个节点/);
     assert.equal(f.root.querySelector('[aria-label="历史版本"]'), null);
@@ -71,9 +74,14 @@ test('opens the current mainline without version or stage history requests', asy
     assert.equal(f.calls.at(-1).view, 'narrative');
     assert.equal(f.calls.at(-1).version, 7);
     assert.match(f.root.textContent, /阶段明细/);
-    assert.equal(f.root.querySelector('[data-records]').closest('.mainline-column') !== null, true);
-    for (const source of [shellSource, bundledSource])
-        assert.match(source, /\.records\{[^}]*max-height:320px/);
+    const phase = f.root.querySelector('[data-phase-dialog]');
+    assert.ok(phase.open);
+    phase.querySelector('[data-node]').click(); await tick();
+    assert.ok(f.root.querySelector('dialog[data-drawer]').open);
+    f.root.querySelector('[data-close]').click();
+    assert.ok(phase.open);
+    phase.querySelector('[data-close-phase]').click();
+    assert.equal(phase.open, false);
     f.root.querySelector('[data-branch]').click();
     await tick();
     assert.equal(f.calls.at(-1).branch_id, 'b');
@@ -93,7 +101,7 @@ test('loads additional Chats without loading a version directory', async () => {
         : f.call(args);
     await mountPanel(f.root, call, { chat_id: 'chat-a' });
     f.root.querySelector('[data-more-chats]').click(); await tick();
-    assert.equal(f.root.querySelectorAll('[data-chat] option').length, 3);
+    assert.equal(f.root.querySelectorAll('[data-chat-id]').length, 2);
     assert.equal(f.root.querySelector('[data-more-chats]').hidden, true);
     assert.equal(f.calls.some(c => c.view === 'versions'), false);
 });
@@ -199,7 +207,7 @@ test('defaults to the host Chat even when it is outside the first picker page', 
     const call=async args=>args.view==='chats' ? {...await f.call(args), current_chat_id:'chat-current', default_chat_id:'chat-current'} : f.call(args);
     const c=await mountPanel(f.root,call);
     assert.equal(c.state.chat,'chat-current');
-    assert.equal(f.root.querySelector('[data-chat]').value,'chat-current');
+    assert.equal(f.root.querySelector('[data-chat-id][aria-pressed=true]').dataset.chatId,'chat-current');
     assert.ok(f.calls.some(c=>c.view==='mainline'&&c.chat_id==='chat-current'));
 });
 test('unimported host Chat shows its own empty state and never selects another Chat', async()=>{
@@ -221,28 +229,23 @@ test('keeps questions and next steps visible while stage details stay unloaded',
     await mountPanel(f.root, async args => args.view === 'mainline'
       ? { ...narrative, open_questions: [{ id: 'q', object_id: 'obj-q', title: '模型语义核验', status: 'open' }], next_steps: [{ id: 's', object_id: 'obj-s', title: '完成桌面验收' }] }
       : f.call(args), { chat_id: 'chat-a' });
-    assert.match(f.root.textContent, /待解决/);
+    assert.equal(f.root.querySelectorAll('.queue-row').length, 2);
     assert.match(f.root.textContent, /模型语义核验/);
     assert.match(f.root.textContent, /下一步/);
     assert.match(f.root.textContent, /完成桌面验收/);
     assert.equal(f.calls.some(c => c.view === 'narrative'), false);
-    assert.equal(f.root.querySelector('[data-records]').hidden, true);
+    assert.equal(f.root.querySelector('[data-phase-dialog]').open, false);
 });
 
-test('keeps the conversation spine as the primary column and folds long priority lists', async () => {
+test('shows each queue item once and highlights only the first open action', async () => {
     const f = fixture();
     const steps = Array.from({length: 9}, (_, i) => ({id: `s${i}`, object_id: `obj-${i}`, title: `后续事项${i}`}));
-    await mountPanel(f.root, async args => args.view === 'mainline' ? {...narrative, next_steps: steps} : f.call(args), {chat_id: 'chat-a'});
+    await mountPanel(f.root, async args => args.view === 'mainline' ? {...narrative, next_steps: steps} : f.call(args), {chat_id: 'chat-a'}, {copyTask: async () => {}});
     const content = f.root.querySelector('[data-content]');
-    assert.ok(content.querySelector('.mainline-column .mainline'));
-    assert.ok(content.querySelector('.side-column .next-steps'));
-    assert.ok(content.querySelector('.mainline-column').compareDocumentPosition(content.querySelector('.side-column')) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
-    const next = f.root.querySelector('.next-steps');
-    assert.equal(next.querySelectorAll(':scope > [data-node]').length, 3);
-    const more = next.querySelector('details');
-    assert.equal(more.open, false);
-    assert.equal(more.querySelectorAll('[data-node]').length, 6);
-    assert.match(more.querySelector('summary').textContent, /其余 6 项/);
+    assert.equal(content.querySelectorAll('.queue-item').length, steps.length);
+    assert.equal(content.querySelectorAll('.is-primary').length, 1);
+    assert.equal(content.querySelectorAll('.queue-go').length, 1);
+    assert.deepEqual([...content.querySelectorAll('.queue-title')].map(n => n.textContent), steps.map(s => s.title));
 });
 
 test('uses the current Chat by default and keeps the alternate Chat picker secondary', async () => {
@@ -252,64 +255,39 @@ test('uses the current Chat by default and keeps the alternate Chat picker secon
       : f.call(args));
     const switcher = f.root.querySelector('[data-chat-switcher]');
     assert.equal(switcher.open, false);
-    assert.equal(f.root.querySelector('[data-chat]').value, 'chat-a');
-    assert.match(switcher.textContent, /查看其他对话/);
+    assert.equal(f.root.querySelector('[data-chat-id][aria-pressed=true]').dataset.chatId, 'chat-a');
+    assert.equal(f.root.querySelector('[data-open-chats]').title, '查看项目中的其他对话');
 });
 
-test('places the conversation spine first and keeps goal and unresolved work in the side column', async () => {
+test('places the goal and queue before the spine and preserves node links', async () => {
     const f = fixture();
     await mountPanel(f.root, async args => args.view === 'mainline'
       ? { ...narrative, open_questions: [{ id: 'q', object_id: 'obj-q', title: '模型语义核验', status: 'open' }] }
       : f.call(args), { chat_id: 'chat-a' });
     const content = f.root.querySelector('[data-content]');
-    assert.ok(content.querySelector('.goals.focus-primary'));
-    assert.ok(content.querySelector('.mainline'));
-    assert.ok(content.querySelector('.open-questions'));
-    assert.equal(content.querySelector('.mainline-column .mainline') !== null, true);
-    assert.equal(content.querySelector('.side-column .goals') !== null, true);
-    assert.equal(content.querySelector('.side-column .open-questions') !== null, true);
-    assert.match(content.querySelector('.goals .group-meta').textContent, /Focus/);
-    assert.match(content.querySelector('.open-questions .group-meta').textContent, /1 项/);
+    const now = content.querySelector('.now-section'), spine = content.querySelector('.spine');
+    assert.ok(now.compareDocumentPosition(spine) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.equal(now.querySelector('.goal-text [data-node]').dataset.node, 'obj-g');
+    assert.equal(now.querySelector('.queue-title').dataset.node, 'obj-q');
 });
 
-test('moves the priority column above the conversation spine on narrow screens', () => {
+test('packages the approved sidebar theme and keeps operational controls readable', () => {
     for (const source of [shellSource, bundledSource]) {
-        const narrow = source.slice(source.indexOf('@media(max-width:760px)'));
-        assert.notEqual(narrow, source);
-        assert.match(narrow, /\.side-column\{[^}]*order:1/);
-        assert.match(narrow, /\.mainline-column\{[^}]*order:2/);
+        assert.match(source, /--blue:\s*light-dark/);
+        assert.match(source, /:root\[data-theme="dark"\]/);
+        assert.match(source, /\.maintenance-copy\s*\{[^}]*overflow-wrap:anywhere/);
+        assert.match(source, /\.dlg-body\s*\{[^}]*max-height:\s*calc\(20lh \+ 24px\);[^}]*overflow:\s*auto/);
     }
 });
 
-test('keeps the maintenance notice on one line on narrow screens', () => {
-    for (const source of [shellSource, bundledSource]) {
-        const narrow = source.slice(source.indexOf('@media(max-width:760px)'));
-        assert.match(narrow, /\.workspace>\.maintenance \.maintenance-copy\{[^}]*white-space:nowrap/);
-        assert.match(narrow, /\.workspace>\.maintenance \.maintenance-copy small\{display:inline/);
-    }
-});
-
-test('keeps the three priority modules visually distinct on narrow screens', () => {
-    for (const source of [shellSource, bundledSource]) {
-        const narrow = source.slice(source.indexOf('@media(max-width:760px)'));
-        assert.match(narrow, /\.side-column \.open-questions\{[^}]*border-top:1px solid var\(--line\)/);
-        assert.match(narrow, /\.side-column \.open-questions \.group-label\{[^}]*color:#b06b32/);
-        assert.match(narrow, /\.side-column \.next-steps\{[^}]*border-top:1px solid var\(--line\)/);
-        assert.match(source, /\.next-steps \.focus-node\{[^}]*background:var\(--accent\)/);
-        assert.match(narrow, /\.side-column \.next-steps \.focus-node\{[^}]*min-height:49px/);
-    }
-});
-
-test('keeps empty goal and question modules visible instead of removing them', async () => {
+test('keeps the empty goal and exposes a next step without a question', async () => {
     const f = fixture();
     await mountPanel(f.root, async args => args.view === 'mainline'
         ? { ...narrative, goals: [], open_questions: [], next_steps: [{ id: 's', object_id: 'obj-s', title: '重开面板确认新版布局' }] }
         : f.call(args), { chat_id: 'chat-a' });
-    assert.ok(f.root.querySelector('.goals'));
-    assert.ok(f.root.querySelector('.open-questions'));
-    assert.match(f.root.querySelector('.goals').textContent, /当前阶段暂无未完成目标/);
-    assert.match(f.root.querySelector('.open-questions').textContent, /暂无待解决事项/);
-    assert.match(f.root.querySelector('.next-steps').textContent, /重开面板确认新版布局/);
+    assert.match(f.root.querySelector('.goal-text').textContent, /尚未记录目标/);
+    assert.equal(f.root.querySelectorAll('.queue-item').length, 1);
+    assert.match(f.root.querySelector('.queue-item.is-primary').textContent, /重开面板确认新版布局/);
 });
 
 test('renders the compact reference hierarchy and current phase affordances', async () => {
@@ -318,11 +296,11 @@ test('renders the compact reference hierarchy and current phase affordances', as
     assert.ok(f.root.querySelector('.workspace'));
     assert.ok(f.root.querySelector('.workspace [data-maintenance]'));
     assert.ok(f.root.querySelector('.workspace [data-content]'));
-    assert.equal(f.root.querySelector('.mainline .branch-list').open, true);
-    assert.match(f.root.querySelector('.branch-list summary').textContent, /收起 1 条支线/);
-    assert.match(f.root.querySelector('.mainline .focus-tag').textContent, /当前阶段/);
-    assert.match(f.root.querySelector('.mainline-head').textContent, /共 1 个阶段 · 1 条支线/);
-    assert.ok(f.root.querySelector('.goals .section-icon svg'));
+    const branch = f.root.querySelector('.spine .branch-btn');
+    assert.equal(branch.getAttribute('aria-expanded'), 'false');
+    branch.click(); assert.match(branch.textContent, /收起 1 条支线/);
+    assert.match(f.root.querySelector('.step.is-active .time-stamp').textContent, /当前/);
+    assert.match(f.root.querySelector('.sec-head').textContent, /1 阶段/);
 });
 
 test('hides completed maintenance while retaining interrupted status', async () => {
@@ -337,19 +315,16 @@ test('hides completed maintenance while retaining interrupted status', async () 
     assert.match(g.root.querySelector('[data-maintenance]').textContent, /整理已中断/);
 });
 
-test('uses one model settings entry instead of a duplicate header control', async () => {
+test('places a single model settings entry in the sole brand header', async () => {
     const f = fixture();
     await mountPanel(f.root, f.call, {}, { modelStatus: async () => ({backend: 'codex', configured: true}) });
     assert.equal(f.root.querySelector('[data-settings-toggle]'), null);
     assert.equal(f.root.querySelectorAll('[data-settings]').length, 1);
-    assert.equal(f.root.querySelectorAll('[data-settings] summary').length, 1);
-    const toolbar = f.root.querySelector('.header .header-actions');
-    assert.ok(toolbar.querySelector('[data-chat-switcher]'));
-    assert.ok(toolbar.querySelector('[data-settings]'));
-    assert.equal(f.root.querySelector(':scope > [data-settings]'), null);
-    assert.equal(f.root.querySelector(':scope > [data-chat-switcher]'), null);
-    assert.equal(toolbar.querySelector('[data-settings]').getAttribute('name'),
-        toolbar.querySelector('[data-chat-switcher]').getAttribute('name'));
+    assert.equal(f.root.querySelectorAll('[data-open-settings]').length, 1);
+    assert.equal(f.root.querySelector('.codex-tabbar'), null);
+    assert.ok(f.root.querySelector('.head-ops [data-open-settings]'));
+    assert.ok(f.root.querySelector('.head-ops [data-open-chats]'));
+
 });
 
 test('shows project-local model settings without exposing the saved key', async () => {
@@ -360,7 +335,7 @@ test('shows project-local model settings without exposing the saved key', async 
         modelTest: async args => { f.testArgs = args; return {ok: true, model_calls: 1}; },
     };
     await mountPanel(f.root, f.call, {chat_id: 'chat-a'}, actions);
-    f.root.querySelector('[data-settings] summary').click();
+    f.root.querySelector('[data-open-settings]').click();
     await tick();
     assert.match(f.root.textContent, /模型设置/);
     assert.equal(f.root.querySelector('[data-model-name]').value, 'deepseek-v4-flash-0731');
@@ -378,7 +353,7 @@ test('defaults to Codex model with no endpoint or key fields', async () => {
         modelSave: async args => {saved=args;return {saved:true};},
         modelTest: async () => ({ok:true}),
     });
-    f.root.querySelector('[data-settings] summary').click(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick();
     assert.match(f.root.textContent, /使用 Codex 当前配置/);
     assert.equal(f.root.querySelector('[data-model-endpoint]').closest('[data-api-fields]').hidden, true);
     f.root.querySelector('[data-model-save]').click(); await tick();
@@ -504,7 +479,7 @@ test('polls active maintenance then reloads mainline once on done without changi
     phase = 'done'; t.mock.timers.tick(4000); await flush();
     assert.equal(reads.length, 2); assert.equal(mainlines, 2);
     assert.equal(ctrl.state.chat, 'chat-a');
-    assert.equal(f.root.querySelector('[data-chat]').value, 'chat-a');
+    assert.equal(f.root.querySelector('[data-chat-id][aria-pressed=true]').dataset.chatId, 'chat-a');
     t.mock.timers.tick(300000); await flush();
     assert.equal(reads.length, 2); assert.equal(mainlines, 2);
 });
@@ -847,6 +822,22 @@ test('empty mainline shows phase failure and an actionable retry regardless of r
     }
 });
 
+for (const [state, title, message] of [
+    ['queued', '等待整理', '任务已保存，正在等待后台整理。'],
+    ['running', '正在整理', '完成后会更新主线，你可以继续对话。'],
+]) {
+    test(`${state} uses the compact progress notice without repeating the status`, async () => {
+        const f = fixture();
+        await mountPanel(f.root, args => args.view === 'maintenance'
+            ? maintenance(state, args.chat_id, {title, message, stale_view: true})
+            : f.call(args), {chat_id: 'chat-a'});
+        const notice = f.root.querySelector('[data-maintenance]');
+        assert.ok(notice.classList.contains('is-progress'));
+        assert.equal(notice.textContent, title + message);
+        assert.equal(f.root.querySelector('[data-sync]').textContent, '');
+    });
+}
+
 test('waiting for a compact turn remains retryable and polls through publication', async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date']});
     const f = fixture(); let completed = false; let mainlines = 0;
@@ -873,7 +864,7 @@ test('lists host models on demand and sends selected Codex model to test and sav
         modelSave: async args => { saved = args; return { saved: true }; },
     });
     assert.equal(reads, 0);
-    f.root.querySelector('[data-settings] summary').click(); await tick(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick(); await tick();
     assert.equal(reads, 1);
     const selector = f.root.querySelector('[data-codex-model]');
     assert.ok(selector);
@@ -893,7 +884,7 @@ test('shows safe actionable Codex failure message and preserves unavailable save
         modelList: async () => ({ models: [], error: 'codex_timeout', message: '读取模型列表超时，请重试。' }),
         modelTest: async () => ({ ok: false, error: 'codex_auth_required', message: '请先在本机 Codex 登录后重试。' }),
     });
-    f.root.querySelector('[data-settings] summary').click(); await tick(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick(); await tick();
     assert.equal(f.root.querySelector('[data-codex-model]').value, 'saved-model');
     assert.match(f.root.textContent, /读取模型列表超时/);
     await f.root.querySelector('[data-model-test]').onclick();
@@ -912,7 +903,7 @@ test('reasoning picker follows model capabilities and sends the same effort to t
         modelTest: async args => {tested=args;return {ok:true, model_info:{selected_model:'configured', reasoning_effort:args.reasoning_effort}};},
         modelSave: async args => {saved=args;return {saved:true};},
     });
-    f.root.querySelector('[data-settings] summary').click(); await tick(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick(); await tick();
     const effort=f.root.querySelector('[data-codex-reasoning]');
     assert.ok(effort);
     assert.equal(effort.value, 'high');
@@ -937,7 +928,7 @@ test('failed model catalog preserves saved effort and retries without generation
         modelTest:async()=>{tests++;return {ok:true};},
         modelSave:async args=>{saved=args;return {saved:true};},
     });
-    f.root.querySelector('[data-settings] summary').click();await tick();await tick();
+    f.root.querySelector('[data-open-settings]').click();await tick();await tick();
     const effort=f.root.querySelector('[data-codex-reasoning]');
     assert.equal(effort.value,'high');
     assert.match(f.root.querySelector('[data-reasoning-status]').textContent,/未确认/);
@@ -959,7 +950,7 @@ test('switching an explicit model back to default uses the configured model rath
             {model:'explicit',reasoning_efforts:['medium']}
         ]}),
     });
-    f.root.querySelector('[data-settings] summary').click();await tick();await tick();
+    f.root.querySelector('[data-open-settings]').click();await tick();await tick();
     const model=f.root.querySelector('[data-codex-model]'),effort=f.root.querySelector('[data-codex-reasoning]');
     assert.deepEqual([...effort.options].map(o=>o.value),['auto','medium']);
     model.value='codex-default';model.dispatchEvent(new f.dom.window.Event('change'));
@@ -980,7 +971,7 @@ test('account auth failure offers browser login and explicit auth status refresh
         },
         openLink: async url => { calls.push(url); },
     });
-    f.root.querySelector('[data-settings] summary').click(); await tick(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick(); await tick();
     await f.root.querySelector('[data-model-test]').onclick();
     const login = f.root.querySelector('[data-codex-login]');
     assert.equal(login.hidden, false);
@@ -1014,11 +1005,11 @@ test('model settings explain user scope and reload the shared selection when reo
     await mountPanel(f.root, f.call, {}, {
         modelStatus: async () => { reads++; return {backend:'codex', configured:true, scope:'user', model}; },
     });
-    const summary = f.root.querySelector('[data-settings] summary');
+    const summary = f.root.querySelector('[data-open-settings]');
     summary.click(); await tick();
     assert.match(f.root.querySelector('[data-settings-body]').textContent, /本机所有项目和对话/);
     assert.equal(f.root.querySelector('[data-codex-model]').value, 'first');
-    summary.click(); await tick();
+    f.root.querySelector('[data-close-settings]').click(); await tick();
     model = 'second';
     summary.click(); await tick();
     assert.equal(f.root.querySelector('[data-codex-model]').value, 'second');
@@ -1031,7 +1022,70 @@ test('saving a model confirms its global effect', async () => {
         modelStatus: async () => ({backend:'codex', configured:true, model:'chosen'}),
         modelSave: async () => ({saved:true, persisted:true, scope:'user'}),
     });
-    f.root.querySelector('[data-settings] summary').click(); await tick();
+    f.root.querySelector('[data-open-settings]').click(); await tick();
     f.root.querySelector('[data-model-save]').click(); await tick();
     assert.match(f.root.querySelector('[data-model-status]').textContent, /本机所有项目/);
+});
+
+test('published work view opens by default and keeps cross-chat evidence scoped to its owner', async () => {
+    const f = fixture();
+    const call = args => args.view === 'work' ? {goals:['项目目标 A'], rows:[{group:'done', title:'发布已完成', chat_id:'chat-b',object_id:'b'}]} : f.call(args);
+    await mountPanel(f.root, call, {initial_view:'work', chat_id:'chat-a'});
+    assert.equal(f.root.querySelector('[data-tab=work]').getAttribute('aria-pressed'),'true');
+    f.root.querySelector('.work-item').click(); await tick();
+    assert.equal(f.calls.find(a=>a.view==='source').chat_id,'chat-b');
+    await f.root.querySelector('[data-tab=chat]').onclick();
+    assert.ok(f.root.querySelector('.continuation'));
+});
+
+test('period export uses inclusive local calendar days and excludes undated records', async () => {
+    const {reportText} = await import('./work.js');
+    const now = new Date(2026,11,3,18);
+    const rows = [26,27,2,3,4].map((day,i)=>({title:`item-${i}`, group:'done',basis:'对话记录',time:new Date(2026, day>4?10:11, day,0).getTime()/1000}));
+    rows.push({title:'undated',group:'done',basis:'对话记录',time:null});
+    const text = range=>reportText({goals:[],rows},'P','整个项目',range,now);
+    assert.match(text('today'),/完成的工作（1）/); assert.match(text('today'),/item-3/);
+    assert.match(text('week'),/完成的工作（3）/); assert.match(text('week'),/item-1/);
+    assert.doesNotMatch(text('week'),/undated|item-4|item-0/); assert.match(text('all'),/undated/);
+});
+
+test('reopened settings discard stale status and allow retry without a model call', async () => {
+    const f = fixture();
+    let finishOldRead, reads = 0;
+    await mountPanel(f.root, f.call, {}, {readOnly:true, modelStatus: async () => {
+        reads++;
+        if (reads === 1) return new Promise(resolve => { finishOldRead = resolve; });
+        if (reads === 2) throw Error('offline');
+        return {backend:'codex', model:'current', reasoning_effort:'low'};
+    }});
+    const open = f.root.querySelector('[data-open-settings]');
+    open.click(); f.root.querySelector('[data-close-settings]').click(); open.click(); await tick();
+    const body = f.root.querySelector('[data-settings-body]');
+    body.querySelector('button').click(); await tick();
+    finishOldRead({backend:'codex', model:'old'}); await tick();
+    assert.match(body.textContent, /current/);
+    assert.doesNotMatch(body.textContent, /old/);
+    assert.equal(f.root.querySelector('[data-settings-actions]').hidden, true);
+});
+
+test('a pending save settles before reopened settings read; a rejected save preserves the entered key', async () => {
+    const f = fixture(); let settle, saves = 0, reads = 0;
+    const response = {backend:'responses', endpoint:'https://example.test/v1', model:'draft'};
+    await mountPanel(f.root, f.call, {}, {
+        modelStatus: async () => { reads++; return response; },
+        modelSave: () => ++saves === 1 ? Promise.resolve({saved:false}) : new Promise(r => {settle = r;}),
+    });
+    const get = selector => f.root.querySelector(selector);
+    get('[data-open-settings]').click(); await tick();
+    get('[data-model-key]').value = 'example';
+    get('[data-model-save]').click(); await tick();
+    assert.match(get('[data-model-status]').textContent, /保存失败/);
+    assert.equal(get('[data-model-key]').value, 'example');
+    get('[data-model-save]').click(); get('[data-model-save]').click();
+    assert.equal(saves, 2);
+    assert.equal(get('[data-model-endpoint]').disabled, true);
+    get('[data-close-settings]').click(); get('[data-open-settings]').click(); await tick();
+    assert.equal(reads, 1);
+    settle({saved:true}); await tick();
+    assert.equal(reads, 2);
 });

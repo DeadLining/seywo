@@ -1,0 +1,1528 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Seywo · Codex 侧边栏</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      /* Pure Codex Neutral Palette (Zero Beige) */
+      --outer-bg: light-dark(#f7f7f8, #141416);
+      --bg: light-dark(#ffffff, #1c1c1e);
+      --surface-soft: light-dark(#f4f4f6, #262629);
+      --surface-hover: light-dark(#ececef, #2f2f34);
+      --line: light-dark(#e7e7ea, #2e2e33);
+      --line-strong: light-dark(#d4d4d8, #3f3f46);
+
+      --ink: light-dark(#18181b, #f4f4f5);
+      --ink-2: light-dark(#52525b, #b4b4bd);
+      --muted: light-dark(#8a8a93, #7a7a85);
+
+      /* Codex Blue Accent */
+      --blue: light-dark(#1d5bd6, #60a5fa);
+      --blue-soft: light-dark(#eaf1fe, rgba(96, 165, 250, 0.14));
+      --blue-soft-hover: light-dark(#dce8fd, rgba(96, 165, 250, 0.22));
+      --blue-border: light-dark(#c7dafc, rgba(96, 165, 250, 0.28));
+
+      /* Brand Mark & Semantic */
+      --mark-bg: light-dark(#eef6f3, rgba(45, 158, 120, 0.16));
+      --mark-fg: light-dark(#146c54, #5eead4);
+      --ok: light-dark(#16a34a, #4ade80);
+      --rule-bg: light-dark(#f0f1f4, #2c2d33);
+      --rule-ink: light-dark(#3f424a, #d4d6de);
+
+      --shadow-pane: light-dark(
+        0 12px 36px -12px rgba(0, 0, 0, 0.08),
+        0 0 0 1px rgba(0, 0, 0, 0.06)
+      ,
+        0 16px 44px -12px rgba(0, 0, 0, 0.5),
+        0 0 0 1px rgba(255, 255, 255, 0.07)
+      );
+      --t: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      background: var(--outer-bg);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px 12px 36px;
+    }
+
+    button, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      border: 0;
+      background: none;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    button:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+
+    /* Minimal Preview Strip */
+    .preview-bar {
+      width: 100%;
+      max-width: 400px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .preview-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .preview-controls select {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink-2);
+      border-radius: 7px;
+      padding: 3px 20px 3px 8px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 7px;
+      width: 4px;
+      height: 4px;
+      border-right: 1.4px solid var(--muted);
+      border-bottom: 1.4px solid var(--muted);
+      transform: rotate(45deg) translateY(-1px);
+      pointer-events: none;
+    }
+
+    /* Codex Right Sidebar Shell (400px) */
+    .sidebar {
+      width: 100%;
+      max-width: 400px;
+      min-height: 680px;
+      background: var(--bg);
+      border-radius: 14px;
+      box-shadow: var(--shadow-pane);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Codex-Native Tab Strip */
+    .codex-tabbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .codex-tab-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 7px;
+      background: var(--surface-soft);
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .codex-tab-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Header */
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 13px 16px 11px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--mark-bg);
+      color: var(--mark-fg);
+      display: grid;
+      place-items: center;
+      font-weight: 750;
+      font-size: 15px;
+      letter-spacing: -0.04em;
+      flex-shrink: 0;
+    }
+
+    .brand-info {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.2;
+      min-width: 0;
+    }
+
+    .brand-name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-proj {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--muted);
+      transition: color var(--t);
+    }
+
+    .brand-proj:hover { color: var(--ink); }
+
+    .head-ops {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .op-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--ink-2);
+      transition: background var(--t), color var(--t);
+    }
+
+    .op-btn:hover {
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .op-btn.spinning svg {
+      animation: spin 0.5s linear;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* Scope Tabs */
+    .tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .tab-group {
+      display: flex;
+      gap: 16px;
+    }
+
+    .tab-btn {
+      position: relative;
+      padding: 8px 0 9px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: color var(--t);
+    }
+
+    .tab-btn:hover { color: var(--ink); }
+
+    .tab-btn[aria-selected="true"] {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .tab-btn[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 1.5px;
+      background: var(--ink);
+    }
+
+    .tab-num {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    .sync-tag {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Main */
+    main {
+      flex: 1;
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* =====================================
+       UNIFIED TOP NOW-AREA (Zero Duplication)
+       ===================================== */
+    .now-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .goal-line {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .micro-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .goal-text {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.45;
+    }
+
+    /* Unified Queue: Next Action + Remaining Pending (No Repetition) */
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .queue-item {
+      border-radius: 9px;
+      background: var(--surface-soft);
+      border: 1px solid transparent;
+      transition: background var(--t), border-color var(--t);
+    }
+
+    .queue-item.is-primary {
+      background: var(--blue-soft);
+      border-color: var(--blue-border);
+    }
+
+    .queue-item.is-done {
+      opacity: 0.52;
+    }
+
+    .queue-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 8px 10px;
+    }
+
+    .chk {
+      width: 15px;
+      height: 15px;
+      margin-top: 2px;
+      border-radius: 4px;
+      border: 1.5px solid var(--line-strong);
+      background: var(--bg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      color: transparent;
+      transition: all var(--t);
+    }
+
+    .queue-item.is-primary .chk {
+      border-color: var(--blue);
+    }
+
+    .chk:hover { border-color: var(--blue); }
+
+    .queue-item.is-done .chk {
+      border-color: var(--ok);
+      background: var(--ok);
+      color: #fff;
+    }
+
+    .queue-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .queue-kicker {
+      font-size: 10.5px;
+      font-weight: 650;
+      color: var(--blue);
+      margin-bottom: 1px;
+    }
+
+    .queue-title {
+      font-size: 12.5px;
+      font-weight: 550;
+      color: var(--ink);
+      line-height: 1.4;
+    }
+
+    .queue-item.is-primary .queue-title {
+      font-weight: 600;
+    }
+
+    .queue-item.is-done .queue-title {
+      text-decoration: line-through;
+      color: var(--muted);
+    }
+
+    .queue-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.38;
+    }
+
+    .queue-go {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--blue);
+      flex-shrink: 0;
+      transition: background var(--t);
+    }
+
+    .queue-go:hover {
+      background: var(--blue-soft-hover);
+    }
+
+    .queue-done-banner {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-soft);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* =====================================
+       SPINE TIMELINE (With Time + Decisions + 3-Part Evidence)
+       ===================================== */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .sec-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .sec-meta {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .spine {
+      position: relative;
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .spine::before {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 12px;
+      bottom: 14px;
+      width: 1.5px;
+      background: var(--line);
+    }
+
+    .fold-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 6px 8px;
+      margin-bottom: 3px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--muted);
+      transition: background var(--t), color var(--t);
+    }
+
+    .fold-btn::before {
+      content: "";
+      position: absolute;
+      left: -15px;
+      top: 11px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--bg);
+      border: 1.5px dashed var(--line-strong);
+      z-index: 1;
+    }
+
+    .fold-btn:hover {
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .step {
+      position: relative;
+      border-radius: 8px;
+      transition: background var(--t);
+    }
+
+    .step:hover,
+    .step[open] {
+      background: var(--surface-soft);
+    }
+
+    .step.is-active {
+      background: var(--blue-soft);
+    }
+
+    .step::before {
+      content: "";
+      position: absolute;
+      left: -15px;
+      top: 13px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--bg);
+      border: 1.5px solid var(--line-strong);
+      z-index: 1;
+    }
+
+    .step.is-active::before {
+      border-color: var(--blue);
+      background: var(--blue);
+      box-shadow: 0 0 0 3px var(--blue-soft);
+    }
+
+    .step summary {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 8px 9px;
+      list-style: none;
+      cursor: pointer;
+    }
+
+    .step summary::-webkit-details-marker { display: none; }
+
+    .step-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .step-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .step-title {
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--ink);
+      line-height: 1.38;
+    }
+
+    .step.is-active .step-title {
+      font-weight: 650;
+    }
+
+    .time-stamp {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .step.is-active .time-stamp {
+      color: var(--blue);
+      font-weight: 600;
+    }
+
+    .step-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.42;
+    }
+
+    /* Key Decision / Constraint Callout (Subtle, Unmissable) */
+    .rule-line {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      margin-top: 5px;
+      font-size: 11.5px;
+      color: var(--rule-ink);
+      line-height: 1.4;
+    }
+
+    .rule-pill {
+      font-size: 10px;
+      font-weight: 650;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--rule-bg);
+      color: var(--ink-2);
+      border: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .step.is-active .rule-pill {
+      background: var(--bg);
+      border-color: var(--blue-border);
+      color: var(--blue);
+    }
+
+    .chev {
+      color: var(--muted);
+      flex-shrink: 0;
+      margin-top: 2px;
+      transition: transform var(--t);
+    }
+
+    details[open] > summary .chev {
+      transform: rotate(90deg);
+      color: var(--ink);
+    }
+
+    /* 3-Part Compact Evidence Line: Commit · File · Verification */
+    .evidence-line {
+      margin: 0 9px 8px;
+      padding: 6px 9px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      line-height: 1.45;
+    }
+
+    .ev-chip {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .ev-sep {
+      color: var(--line-strong);
+    }
+
+    /* Branch */
+    .branch-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      margin: 1px 0 3px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 550;
+      color: var(--blue);
+    }
+
+    .branch-btn:hover { background: var(--blue-soft); }
+
+    .branch-box {
+      margin: 2px 0 6px 6px;
+      padding: 6px 9px;
+      border-left: 1.5px solid var(--blue-border);
+      font-size: 12px;
+    }
+
+    .branch-title { font-weight: 550; color: var(--ink); }
+    .branch-note { color: var(--muted); margin-top: 1px; }
+
+    /* =====================================
+       PROJECT WORK TAB (Scannable Dates for Reporting)
+       ===================================== */
+    .work-goal {
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .work-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .work-row {
+      border-radius: 8px;
+      transition: background var(--t);
+    }
+
+    .work-row:hover,
+    .work-row[open] {
+      background: var(--surface-soft);
+    }
+
+    .work-row.is-doing {
+      background: var(--blue-soft);
+    }
+
+    .work-row summary {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 9px;
+      list-style: none;
+      cursor: pointer;
+    }
+
+    .work-row summary::-webkit-details-marker { display: none; }
+
+    .dot-doing {
+      width: 7px;
+      height: 7px;
+      margin-top: 6px;
+      border-radius: 50%;
+      background: var(--blue);
+      flex-shrink: 0;
+    }
+
+    .dot-done {
+      color: var(--ok);
+      margin-top: 3px;
+      flex-shrink: 0;
+    }
+
+    .more-work > summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 9px;
+      margin-top: 4px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--muted);
+      list-style: none;
+      cursor: pointer;
+    }
+
+    .more-work > summary::-webkit-details-marker { display: none; }
+    .more-work > summary:hover { background: var(--surface-soft); color: var(--ink); }
+
+    /* Footer Note */
+    .foot {
+      padding: 10px 16px 13px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+    }
+
+    /* Dialog */
+    dialog {
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: var(--bg);
+      color: var(--ink);
+      width: min(380px, 92vw);
+      padding: 0;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.24);
+      overflow: hidden;
+    }
+
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(3px);
+    }
+
+    .dlg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .dlg-body { padding: 12px 14px; }
+
+    .dlg-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .dlg-row select {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      font-size: 12px;
+    }
+
+    dialog textarea {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      font-size: 12px;
+      line-height: 1.55;
+      resize: vertical;
+    }
+
+    .dlg-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 14px;
+      border-top: 1px solid var(--line);
+    }
+
+    .btn-ghost {
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--ink-2);
+      border: 1px solid var(--line);
+    }
+
+    .btn-ghost:hover { background: var(--surface-soft); color: var(--ink); }
+
+    .btn-solid {
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 550;
+      background: var(--blue);
+      color: #fff;
+    }
+
+    .conv-opt {
+      width: 100%;
+      text-align: left;
+      padding: 9px 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .conv-opt:hover { background: var(--surface-soft); }
+    .conv-opt.active { background: var(--blue-soft); }
+
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 180ms ease;
+      z-index: 50;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-bar">
+    <span>Codex 侧边栏预览（400px）</span>
+    <div class="preview-controls">
+      <div class="select-wrap">
+        <select id="theme" aria-label="外观">
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+          <option value="light dark">跟随系统</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <aside class="sidebar" aria-label="Seywo 侧边栏插件">
+    <div class="codex-tabbar">
+      <span class="codex-tab-pill">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M9.5 15c.6.8 1.5 1.2 2.6 1.2 1.7 0 2.9-.9 2.9-2.2 0-1.2-.8-1.9-2.5-2.2l-1-.2c-1.4-.3-2.1-.9-2.1-1.9 0-1.2 1.1-2 2.6-2 1.1 0 1.9.4 2.5 1.1"></path>
+        </svg>
+        <span>Seywo</span>
+      </span>
+      <span class="codex-tab-meta" id="sync-ver">第 4 次压缩</span>
+    </div>
+
+    <header class="head">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">S</div>
+        <div class="brand-info">
+          <span class="brand-name">Seywo</span>
+          <button class="brand-proj" id="btn-switch-proj" type="button" title="点击切换项目">
+            <span id="proj-name">PaperPwn</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="head-ops">
+        <button class="op-btn" id="btn-convs" type="button" title="查看项目中的其他对话">+ 对话</button>
+        <button class="op-btn" id="btn-export" type="button" title="导出汇报摘要">导出</button>
+        <button class="op-btn" id="btn-refresh" type="button" aria-label="刷新压缩状态" title="模拟一次压缩更新">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="视图切换">
+      <div class="tab-group">
+        <button class="tab-btn" data-page="chat" aria-selected="true">
+          <span>当前对话</span>
+          <span class="tab-num" id="count-chat">4</span>
+        </button>
+        <button class="tab-btn" data-page="work" aria-selected="false">
+          <span>项目工作</span>
+          <span class="tab-num" id="count-work">8</span>
+        </button>
+      </div>
+      <span class="sync-tag" id="sync-status">已同步</span>
+    </nav>
+
+    <main id="content"></main>
+
+    <footer class="foot">本地记录 · 按需读取原文</footer>
+  </aside>
+
+  <!-- Export Dialog -->
+  <dialog id="dlg-export" aria-labelledby="dlg-export-title">
+    <div class="dlg-head">
+      <span id="dlg-export-title">导出汇报</span>
+      <button data-close="dlg-export" aria-label="关闭">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div class="dlg-row">
+        <select id="exp-scope" aria-label="范围">
+          <option value="session">本次对话</option>
+          <option value="recent">近期项目进展</option>
+          <option value="all">全部项目成果</option>
+        </select>
+        <select id="exp-tone" aria-label="口径">
+          <option value="report">简洁汇报版</option>
+          <option value="handoff">交接版（含约定与依据）</option>
+        </select>
+      </div>
+      <textarea id="exp-text" readonly rows="10" aria-label="汇报内容"></textarea>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn-ghost" data-close="dlg-export">关闭</button>
+      <button class="btn-solid" id="btn-copy-exp">复制</button>
+    </div>
+  </dialog>
+
+  <!-- Switch Conversation Dialog -->
+  <dialog id="dlg-convs" aria-labelledby="dlg-convs-title">
+    <div class="dlg-head">
+      <span id="dlg-convs-title">切换对话</span>
+      <button data-close="dlg-convs" aria-label="关闭">✕</button>
+    </div>
+    <div class="dlg-body" id="conv-list"></div>
+    <div class="dlg-foot">
+      <button class="btn-ghost" data-close="dlg-convs">关闭</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const data = {
+      paperpwn: {
+        name: 'PaperPwn',
+        workGoal: '完善本地论文阅读与 AI 辅助管理软件',
+        doing: [
+          {
+            title: '完善桌面升级体验',
+            result: '同机设备名额复用已验证，双端覆盖安装待核验。',
+            date: '进行中',
+            ev: { hash: 'ba546d7', file: 'device_auth.ts', verify: '同机复用与第 4 台拒登通过' }
+          }
+        ],
+        done: [
+          { title: '账号菜单与设置分层', result: '账号功能与通用设置已有独立入口。', date: '11/21', ev: { hash: '3a19d0b', file: 'SettingsModal.tsx', verify: '入口跳转自测通过' } },
+          { title: '完成应用内反馈功能', result: '反馈提交、草稿与附件入口已联通。', date: '11/24', ev: { hash: '6c4e21a', file: 'FeedbackDrawer.tsx', verify: '草稿与附件闭环验证通过' } },
+          { title: '部署反馈服务', result: '已替换本地应用并部署线上服务。', date: '11/25', ev: { hash: '91b0f4c', file: 'deploy/feedback.yml', verify: '线上接口健康检查 200' } },
+          { title: '统一正式签包流程', result: 'Windows 更新包已通过验签。', date: '11/27', ev: { hash: '4d82e11', file: 'scripts/sign-win.ps1', verify: 'SmartScreen 验签通过' } },
+          { title: '发布 PaperPwn 2.1.0', result: '账号、计费和反馈已正式交付。', date: '11/28', ev: { hash: '8fc22c8', file: 'release/v2.1.0', verify: '双端安装包已上线' } },
+          { title: '完成 PDF 页边批注开发', result: '原文、批注卡片与侧栏已联动，待发布。', date: '12/01', ev: { hash: 'cf83a84', file: 'PdfMarginNotes.tsx', verify: '批注联动自测通过' } },
+          { title: '完成跨论文分析开发', result: '研究脉络分组与论文对比已进入开发版。', date: '12/02', ev: { hash: 'e5f1d83', file: 'CrossPaperView.tsx', verify: '多论文对比渲染通过' } }
+        ],
+        convs: [
+          {
+            id: 'pp-upgrade',
+            name: 'paperpwn (3) · 桌面升级与推送',
+            compress: 4,
+            goal: '让同机升级沿用原设备名额，并收尾主分支推送',
+            queue: [
+              { id: 'q1', title: '补齐整个分析流程的统一超时恢复', note: '当前仅做了本地 PDF 读取超时，分析链路仍未兜底', resolved: false },
+              { id: 'q2', title: '核验 Mac / Windows 安装包覆盖升级', note: '需实测正式签包覆盖后设备数不增加', resolved: false }
+            ],
+            spine: [
+              {
+                title: '定位同机升级重复占用设备名额',
+                result: '确认升级后生成了新设备记录。',
+                time: '昨天',
+                status: 'done',
+                ev: { hash: 'repro', file: 'device_store.ts', verify: '本地复现两次重复注册' }
+              },
+              {
+                title: '修正按账号与机器码复用设备',
+                result: '改用账号 + 机器码匹配已有设备，并验证第 4 台拒登。',
+                time: '15:10',
+                status: 'done',
+                rule: '保留旧版机器码指纹回退逻辑，避免老用户升级掉线',
+                ev: { hash: 'ba546d7', file: 'device_auth.ts', verify: '同机复用与第 4 台拒登通过' }
+              },
+              {
+                title: '重启开发版并核验运行状态',
+                result: 'PaperPwn 开发版窗口运行正常。',
+                time: '16:50',
+                status: 'done',
+                branch: { title: '排查启动白屏缓存', note: '清空本地旧缓存后恢复，非代码缺陷。' },
+                ev: { hash: 'dev-run', file: 'electron/main.ts', verify: '冷启动窗口无报错' }
+              },
+              {
+                title: '合并远端提交并推送 main',
+                result: '合入远端 2 个提交并推至 main。',
+                time: '16:58',
+                status: 'active',
+                rule: '仅保留本地 PDF 读取超时处理，不提交无关构建产物',
+                ev: { hash: '5fc5093', file: 'pdf_loader.ts', verify: '类型检查 + 52 项测试通过' }
+              }
+            ]
+          },
+          {
+            id: 'pp-pdf',
+            name: 'PDF 页边批注联动开发',
+            compress: 2,
+            goal: '完成 PDF 原文高亮、页边批注卡片与侧栏联动',
+            queue: [
+              { id: 'q3', title: '调优长文档批注滚动定位偏移', note: '超过 40 页时卡片锚点会偏下约 12px', resolved: false }
+            ],
+            spine: [
+              {
+                title: '搭建页边批注卡片布局',
+                result: '实现正文选区与右侧卡片锚点对齐。',
+                time: '昨天',
+                status: 'done',
+                ev: { hash: 'cf83a84', file: 'PdfMarginNotes.tsx', verify: '常规 15 页论文对齐正常' }
+              },
+              {
+                title: '打通批注与侧栏双向联动',
+                result: '点击侧栏条目可定位对应页码与高亮。',
+                time: '11:20',
+                status: 'active',
+                rule: '批注数据仅存本地索引，不改动原始 PDF 文件',
+                ev: { hash: 'cf83a84', file: 'SidebarSync.ts', verify: '双向跳转自测通过' }
+              }
+            ]
+          }
+        ]
+      },
+      yueyaji: {
+        name: 'yueyaji',
+        workGoal: '验证拼图方案并稳定 Seywo 触发链路',
+        doing: [
+          {
+            title: '验证拼图方案并开展三组对照',
+            result: '单例三子集均未达预期，整体测试与误判因果待核对。',
+            date: '进行中',
+            ev: { hash: 'exp-03', file: 'eval_puzzle.py', verify: '单例三子集未达标，整体待测' }
+          }
+        ],
+        done: [
+          { title: '确认对话压缩触发与留存', result: '核对压缩触发点与摘要留存正常。', date: '12/01', ev: { hash: 'log-1201', file: 'compact_hook.ts', verify: '摘要写入无丢失' } },
+          { title: '修复 Seywo 漏触发问题', result: '修正规则匹配阈值与监听时序偏差。', date: '12/02', ev: { hash: '9a2c41e', file: 'trigger_guard.ts', verify: '32k token 边界触发正常' } },
+          { title: '恢复随机视角训练', result: '还原采样策略并验证收敛稳定性。', date: '12/02', ev: { hash: '7e1b04d', file: 'sampler.py', verify: '3 轮收敛曲线平稳' } }
+        ],
+        convs: [
+          {
+            id: 'yy-spine',
+            name: 'Seywo 触发与拼图对照',
+            compress: 4,
+            goal: '验证拼图方案三组对照，排查空格热点与误判因果',
+            queue: [
+              { id: 'y1', title: '运行整体三子集对照测试并核对误判样本', note: '单例三子集均未达预期，需看整体集表现', resolved: false },
+              { id: 'y2', title: '交叉验证空格热点分布与误判因果', note: '对照热点热力图确认是否由空格区域诱导误判', resolved: false }
+            ],
+            spine: [
+              {
+                title: '建立基线评测与样本切分',
+                result: '确立三组对照的统一评测口径。',
+                time: '12/01',
+                status: 'done',
+                ev: { hash: 'base-01', file: 'split_eval.py', verify: '三组样本分布一致' }
+              },
+              {
+                title: '追查 Seywo 未触发原因',
+                result: '定位到规则匹配阈值与事件监听时序偏差。',
+                time: '昨天',
+                status: 'done',
+                rule: '事件回调改为尾部触发，禁止节流期间丢弃末次压缩',
+                ev: { hash: '9a2c41e', file: 'trigger_guard.ts', verify: '边界触发用例全通过' }
+              },
+              {
+                title: '恢复随机视角训练',
+                result: '已还原训练采样策略并验证收敛稳定性。',
+                time: '10:15',
+                status: 'done',
+                branch: { title: '排查采样种子漂移', note: '仅影响单轮对比组，主线训练不受影响。' },
+                ev: { hash: '7e1b04d', file: 'sampler.py', verify: 'loss 收敛稳定' }
+              },
+              {
+                title: '验证拼图方案并开展三组对照',
+                result: '三组对照已启动，单例三子集未达预期，等待整体测试。',
+                time: '14:20',
+                status: 'active',
+                ev: { hash: 'exp-03', file: 'eval_puzzle.py', verify: '单例三子集已出数，整体待跑' }
+              }
+            ]
+          }
+        ]
+      }
+    };
+
+    const state = {
+      proj: 'paperpwn',
+      convId: 'pp-upgrade',
+      page: 'chat',
+      showEarlier: false,
+      showBranch: false
+    };
+
+    const main = document.getElementById('content');
+    const chev = `<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
+    const check = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+    const arrowUpRight = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>`;
+
+    const getProj = () => data[state.proj];
+    const getConv = () => {
+      const p = getProj();
+      return p.convs.find(c => c.id === state.convId) || p.convs[0];
+    };
+
+    function renderEvidence(ev) {
+      return `<div class="evidence-line">
+        <code class="ev-chip">${ev.hash}</code>
+        <span class="ev-sep">·</span>
+        <code class="ev-chip">${ev.file}</code>
+        <span class="ev-sep">·</span>
+        <span>${ev.verify}</span>
+      </div>`;
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2000);
+    }
+
+    async function copyText(str) {
+      try {
+        await navigator.clipboard.writeText(str);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = str;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+    }
+
+    function renderChat() {
+      const c = getConv();
+      const total = c.spine.length;
+      const hidden = total > 3 ? total - 3 : 0;
+      const start = (!state.showEarlier && hidden > 0) ? hidden : 0;
+
+      // First unresolved item becomes the single highlighted Next Action (zero duplication!)
+      const firstOpenId = (c.queue.find(q => !q.resolved) || {}).id;
+      const allResolved = !firstOpenId;
+
+      const queueHtml = allResolved
+        ? `<div class="queue-done-banner">当前会话待办已全部闭环</div>`
+        : `<div class="queue-list">${c.queue.map(q => {
+            const isPrimary = q.id === firstOpenId;
+            return `<div class="queue-item ${isPrimary ? 'is-primary' : ''} ${q.resolved ? 'is-done' : ''}">
+              <div class="queue-row">
+                <button class="chk" type="button" data-chk="${q.id}" aria-label="${q.resolved ? '恢复未完成' : '标为已完成'}">${check}</button>
+                <div class="queue-main">
+                  ${isPrimary ? '<div class="queue-kicker">下一步</div>' : ''}
+                  <div class="queue-title">${q.title}</div>
+                  ${q.note && !q.resolved ? `<div class="queue-sub">${q.note}</div>` : ''}
+                </div>
+                ${isPrimary ? `<button class="queue-go" type="button" data-fill="${q.id}" title="填入 Codex 输入框并复制" aria-label="填入 Codex 输入框">${arrowUpRight}</button>` : ''}
+              </div>
+            </div>`;
+          }).join('')}</div>`;
+
+      const foldHtml = hidden > 0
+        ? `<button class="fold-btn" type="button" id="btn-fold">
+            <span>${state.showEarlier ? `收起更早的 ${hidden} 个阶段` : `展开更早的 ${hidden} 个阶段`}</span>
+            <span>${state.showEarlier ? '↑' : '↓'}</span>
+          </button>`
+        : '';
+
+      const spineHtml = c.spine.map((s, i) => {
+        if (i < start) return '';
+        const active = s.status === 'active';
+        const ruleHtml = s.rule
+          ? `<div class="rule-line"><span class="rule-pill">约定</span><span>${s.rule}</span></div>`
+          : '';
+        const branchHtml = s.branch
+          ? `<div>
+              <button class="branch-btn" type="button" data-branch>${state.showBranch ? '▾ 收起' : '▸ 展开'} 1 条支线</button>
+              ${state.showBranch ? `<div class="branch-box"><div class="branch-title">${s.branch.title}</div><div class="branch-note">${s.branch.note}</div></div>` : ''}
+            </div>`
+          : '';
+        return `<details class="step ${active ? 'is-active' : ''}">
+          <summary>
+            <div class="step-body">
+              <div class="step-top">
+                <span class="step-title">${s.title}</span>
+                <span class="time-stamp">${active ? `${s.time} · 当前` : s.time}</span>
+              </div>
+              <div class="step-sub">${s.result}</div>
+              ${ruleHtml}
+            </div>
+            ${chev}
+          </summary>
+          ${renderEvidence(s.ev)}
+        </details>${branchHtml}`;
+      }).join('');
+
+      main.innerHTML = `
+        <section class="now-section">
+          <div class="goal-line">
+            <span class="micro-label">目标</span>
+            <div class="goal-text">${c.goal}</div>
+          </div>
+          ${queueHtml}
+        </section>
+
+        <section>
+          <div class="sec-head">
+            <span class="sec-title">对话主线</span>
+            <span class="sec-meta">${total} 阶段</span>
+          </div>
+          <div class="spine">
+            ${foldHtml}
+            ${spineHtml}
+          </div>
+        </section>`;
+
+      const foldBtn = document.getElementById('btn-fold');
+      if (foldBtn) {
+        foldBtn.addEventListener('click', () => {
+          state.showEarlier = !state.showEarlier;
+          render();
+        });
+      }
+
+      const bBtn = main.querySelector('[data-branch]');
+      if (bBtn) {
+        bBtn.addEventListener('click', () => {
+          state.showBranch = !state.showBranch;
+          render();
+        });
+      }
+
+      main.querySelectorAll('[data-chk]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = c.queue.find(x => x.id === btn.dataset.chk);
+          if (item) {
+            item.resolved = !item.resolved;
+            render();
+            toast(item.resolved ? '已完成，下一步已自动顺延' : '已恢复待办');
+          }
+        });
+      });
+
+      main.querySelectorAll('[data-fill]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const item = c.queue.find(x => x.id === btn.dataset.fill);
+          if (item) {
+            await copyText(item.title);
+            toast('已填入下一步并复制到剪贴板');
+          }
+        });
+      });
+    }
+
+    function renderWork() {
+      const p = getProj();
+      const doneRev = [...p.done].reverse();
+      const topDone = doneRev.slice(0, 3);
+      const restDone = doneRev.slice(3);
+
+      const rowHtml = (item, doing) => `
+        <details class="work-row ${doing ? 'is-doing' : ''}">
+          <summary>
+            ${doing ? '<span class="dot-doing" aria-hidden="true"></span>' : `<span class="dot-done" aria-hidden="true">${check}</span>`}
+            <div class="step-body">
+              <div class="step-top">
+                <span class="step-title">${item.title}</span>
+                <span class="time-stamp">${item.date}</span>
+              </div>
+              <div class="step-sub">${item.result}</div>
+            </div>
+            ${chev}
+          </summary>
+          ${renderEvidence(item.ev)}
+        </details>`;
+
+      const moreHtml = restDone.length
+        ? `<details class="more-work">
+            <summary>其余 ${restDone.length} 项更早成果 ▾</summary>
+            <div class="work-list">${restDone.map(x => rowHtml(x, false)).join('')}</div>
+          </details>`
+        : '';
+
+      main.innerHTML = `
+        <section class="work-goal">
+          <span class="micro-label">项目目标</span>
+          <div class="goal-text">${p.workGoal}</div>
+        </section>
+
+        <section>
+          <div class="sec-head">
+            <span class="sec-title">正在做</span>
+            <span class="sec-meta">${p.doing.length}</span>
+          </div>
+          <div class="work-list">${p.doing.map(x => rowHtml(x, true)).join('')}</div>
+        </section>
+
+        <section>
+          <div class="sec-head">
+            <span class="sec-title">已完成</span>
+            <span class="sec-meta">${p.done.length}</span>
+          </div>
+          <div class="work-list">
+            ${topDone.map(x => rowHtml(x, false)).join('')}
+            ${moreHtml}
+          </div>
+        </section>`;
+    }
+
+    function render() {
+      const p = getProj();
+      const c = getConv();
+      document.getElementById('proj-name').textContent = p.name;
+      document.getElementById('count-chat').textContent = c.spine.length;
+      document.getElementById('count-work').textContent = p.doing.length + p.done.length;
+      document.getElementById('sync-ver').textContent = `第 ${c.compress} 次压缩`;
+      document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-selected', b.dataset.page === state.page));
+      if (state.page === 'chat') renderChat();
+      else renderWork();
+    }
+
+    function buildExport() {
+      const p = getProj();
+      const c = getConv();
+      const scope = document.getElementById('exp-scope').value;
+      const tone = document.getElementById('exp-tone').value;
+      const out = [];
+      if (scope === 'session') {
+        out.push(`【${p.name} · ${c.name}】`);
+        out.push(`目标：${c.goal}`, '');
+        c.spine.forEach((s, i) => {
+          const evTxt = tone === 'handoff' ? `（${s.ev.hash} · ${s.ev.file} · ${s.ev.verify}）` : '';
+          out.push(`${i + 1}. [${s.time}] ${s.title}：${s.result}${evTxt}`);
+          if (tone === 'handoff' && s.rule) out.push(`   约定：${s.rule}`);
+        });
+        const openQ = c.queue.filter(x => !x.resolved);
+        if (openQ.length) {
+          out.push('', '待办 / 下一步：');
+          openQ.forEach((x, idx) => out.push(`${idx === 0 ? '→ ' : '- '}${x.title}`));
+        }
+      } else {
+        const list = scope === 'recent' ? [...p.done].reverse().slice(0, 3) : [...p.done].reverse();
+        out.push(`【${p.name}】${p.workGoal}`, '', '正在做：');
+        p.doing.forEach(x => out.push(`- ${x.title}：${x.result}${tone === 'handoff' ? `（${x.ev.hash} · ${x.ev.file}）` : ''}`));
+        out.push('', scope === 'recent' ? '近期完成：' : '已完成：');
+        list.forEach(x => out.push(`- [${x.date}] ${x.title}：${x.result}${tone === 'handoff' ? `（${x.ev.hash} · ${x.ev.verify}）` : ''}`));
+      }
+      return out.join('\n');
+    }
+
+    // Events
+    document.getElementById('theme').addEventListener('change', e => {
+      document.documentElement.style.colorScheme = e.target.value;
+    });
+    document.documentElement.style.colorScheme = 'light';
+
+    document.querySelectorAll('[data-page]').forEach(b => {
+      b.addEventListener('click', () => { state.page = b.dataset.page; render(); });
+    });
+
+    document.getElementById('btn-switch-proj').addEventListener('click', () => {
+      state.proj = state.proj === 'paperpwn' ? 'yueyaji' : 'paperpwn';
+      state.convId = getProj().convs[0].id;
+      state.showEarlier = false;
+      state.showBranch = false;
+      render();
+      toast('已切换项目：' + getProj().name);
+    });
+
+    document.querySelectorAll('[data-close]').forEach(b => {
+      b.addEventListener('click', () => document.getElementById(b.dataset.close).close());
+    });
+
+    const dlgExp = document.getElementById('dlg-export');
+    const expText = document.getElementById('exp-text');
+    const refreshExp = () => { expText.value = buildExport(); };
+
+    document.getElementById('btn-export').addEventListener('click', () => {
+      document.getElementById('exp-scope').value = state.page === 'chat' ? 'session' : 'recent';
+      refreshExp();
+      dlgExp.showModal();
+    });
+    document.getElementById('exp-scope').addEventListener('change', refreshExp);
+    document.getElementById('exp-tone').addEventListener('change', refreshExp);
+    document.getElementById('btn-copy-exp').addEventListener('click', async () => {
+      await copyText(expText.value);
+      toast('已复制汇报内容');
+      dlgExp.close();
+    });
+
+    const dlgConvs = document.getElementById('dlg-convs');
+    document.getElementById('btn-convs').addEventListener('click', () => {
+      const p = getProj();
+      const box = document.getElementById('conv-list');
+      box.innerHTML = p.convs.map(c => `
+        <button class="conv-opt ${c.id === state.convId ? 'active' : ''}" data-cid="${c.id}">
+          <div>
+            <div style="font-weight:600;font-size:12.5px;">${c.name}</div>
+            <div style="font-size:11px;color:var(--muted);">${c.spine.length} 阶段 · 第 ${c.compress} 次压缩</div>
+          </div>
+          ${c.id === state.convId ? '<span style="font-size:11px;color:var(--blue);font-weight:600;">当前</span>' : ''}
+        </button>`).join('');
+      box.querySelectorAll('[data-cid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.convId = btn.dataset.cid;
+          state.page = 'chat';
+          state.showEarlier = false;
+          state.showBranch = false;
+          dlgConvs.close();
+          render();
+          toast('已切换对话');
+        });
+      });
+      dlgConvs.showModal();
+    });
+
+    document.getElementById('btn-refresh').addEventListener('click', function () {
+      const c = getConv();
+      c.compress += 1;
+      this.classList.add('spinning');
+      document.getElementById('sync-status').textContent = '刚刚更新';
+      setTimeout(() => this.classList.remove('spinning'), 500);
+      render();
+      toast(`已更新至第 ${c.compress} 次压缩`);
+    });
+
+    render();
+  </script>
+</body>
+</html>

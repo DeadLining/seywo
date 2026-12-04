@@ -222,7 +222,7 @@ class Retrieval:
             else " AND 0"
         )
         rows = self.db.execute(
-            "SELECT v.chat_id,v.version,v.created_at,v.body_json FROM narrative_heads h "
+            "SELECT v.chat_id,v.version,h.override_revision,v.created_at,v.body_json FROM narrative_heads h "
             "JOIN narrative_versions v ON v.chat_id=h.chat_id AND v.version=h.version WHERE 1=1"
             + scope
             + " ORDER BY v.created_at DESC,v.chat_id",
@@ -462,6 +462,9 @@ class Retrieval:
             by_id = {i["id"]: i for i in doc["items"] if not i["hidden"]}
             overview = doc["overview"]
 
+            from .panel_queue import checkmarks
+            marks = checkmarks(self.db, row['chat_id'], row['override_revision'])
+
             def entries(key):
                 return [
                     {
@@ -469,7 +472,8 @@ class Retrieval:
                         "title": by_id[i].get("title", ""),
                     }
                     for i in overview.get(key, [])
-                    if i in by_id
+                    if i in by_id and (key == 'goal_item_ids' or
+                                      not marks.get(i, by_id[i].get('status') == 'resolved'))
                 ]
 
             rows.append(

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node ../../seywo/ui/build.mjs",
-    "test": "node --test ../../seywo/ui/panel.test.mjs"
+    "test": "node --test ../../seywo/ui/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "2.0.4"

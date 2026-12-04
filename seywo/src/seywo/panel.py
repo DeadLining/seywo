@@ -1,10 +1,12 @@
-"""Read-only, paged projections for the plugin panel; no model execution."""
+"""Paged plugin panel projections and explicit queue edits."""
 import json
 from pathlib import Path
 
 from .narrative import Narrative, empty
+from . import panel_queue
+from .panel_work import event_time
 from .project_scope import project_label
-from .retrieval import Retrieval, identity, integer, page
+from .retrieval import Retrieval, identity, integer, page, snapshot
 
 
 def short_node(item, chat_id, version):
@@ -75,7 +77,15 @@ class Panel:
         result.update(project_root=owner, project_name=project_label(Path(owner)), chat_count=len(chats))
         return result
 
+    def toggle_queue(self, *, chat_id, item_id, resolved, base_version, override_revision):
+        return panel_queue.toggle_queue(self.store, chat_id=chat_id, item_id=item_id, resolved=resolved,
+                                        base_version=base_version, override_revision=override_revision)
+
     def mainline(self, chat_id):
+        with snapshot(self.store):
+            return self._mainline(chat_id)
+
+    def _mainline(self, chat_id):
         """Current Chat reading line. Stage records are a separate lazy projection."""
         self.store.require_human_chat(chat_id)
         service = Narrative(self.store)
@@ -83,19 +93,52 @@ class Panel:
         if not head:
             return {'chat_id': chat_id, 'version': 0, 'state': 'unpublished',
                     'phases': [], 'branches': [], 'goals': [], 'open_questions': [],
-                    'next_steps': [], 'focus': {}, 'model_calls': 0}
+                    'next_steps': [], 'focus': {}, 'override_revision': 0, 'queue': [], 'phase_details': {}, 'model_calls': 0}
         view = service.read(chat_id)
         doc = view['narrative']
         visible = {i['id']: i for i in doc['items'] if not i.get('hidden')}
         result = {'chat_id': chat_id, 'version': view['version'], 'state': view['state'],
                   'focus': doc['overview']['focus'], 'model_calls': 0,
                   'phases': [{k: p[k] for k in ('id', 'title', 'state') if k in p} for p in doc['phases']],
-                  'branches': [{k: b[k] for k in ('id', 'phase_id', 'title', 'state') if k in b} for b in doc['branches']]}
+                  'branches': [{k: b[k] for k in ('id', 'phase_id', 'title', 'state', 'goal', 'resolve_when') if k in b} for b in doc['branches']]}
         for name, key in (('goals', 'goal_item_ids'), ('open_questions', 'open_question_ids'),
                           ('next_steps', 'next_step_ids')):
             result[name] = [short_node(visible[i], chat_id, view['version'])
                             for i in doc['overview'][key] if i in visible]
+        revision = view['override_revision']
+        marks = panel_queue.checkmarks(self.db, chat_id, revision)
+        result['override_revision'] = revision
+        result['queue'] = [dict(short_node(item, chat_id, view['version']),
+                                resolved=marks.get(item['id'], item.get('status') == 'resolved'),
+                                note=(item.get('content') or '')[:160] if item.get('content') != item['title'] else '')
+                           for identity in panel_queue.queue_ids(doc, marks) if (item := visible.get(identity))]
+        result['phase_details'] = self._phase_details(doc, visible, chat_id, view['version'])
         return result
+
+    def _phase_details(self, doc, visible, chat_id, version):
+        # Branch records are reachable separately. Never label their result or
+        # agreement as the phase's mainline outcome.
+        phases = {p['id']: [] for p in doc['phases']}
+        for placement in doc['placements']:
+            item = visible.get(placement['item_id'])
+            if item and placement['branch_id'] is None and placement['phase_id'] in phases:
+                phases[placement['phase_id']].append(item)
+        details = {}
+        for phase_id, items in phases.items():
+            sourced = [item for item in reversed(items) if item.get('evidence')]
+            latest = next(iter(sourced), None)
+            rule = next((item for item in sourced if item['type'] in {'decision', 'correction'} and
+                         (item.get('attribution') == 'user_statement' or item.get('user_confirmed'))), None)
+            stamp = None
+            if latest:
+                refs = [r for r in latest['evidence'] if r.get('relation') == 'supports' and
+                        (not latest.get('progress_event_id') or latest['progress_event_id'] == r['event_id'])]
+                if refs:
+                    _, stamp = event_time(self.db, chat_id, refs[-1])
+            details[phase_id] = {'summary': latest['title'] if latest else '', 'time': stamp,
+                                 'rule': short_node(rule, chat_id, version),
+                                 'evidence': [short_node(i, chat_id, version) for i in sourced[:3]]}
+        return details
 
     def narrative(self, chat_id, version=None, phase_id=None, branch_id=None, offset=0, limit=20):
         if version is not None:

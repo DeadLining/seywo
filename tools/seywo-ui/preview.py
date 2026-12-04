@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
@@ -30,8 +30,8 @@ def main():
     )
     shell = '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Seywo MCP Apps Preview</title>
 <style>body{margin:0;background:#e9edea;font:13px system-ui;color:#334b44}header{padding:12px 24px;display:flex;gap:16px;align-items:center;border-bottom:1px solid #cbd5d0;background:white}header span{flex:1}iframe{display:block;border:0;background:#f8faf8;height:calc(100vh - 58px);max-width:100%;margin:auto;box-shadow:0 0 1px #9fa}select{padding:4px;border:1px solid #cad5d0;border-radius:5px}</style>
-<header><strong>Seywo</strong><span data-status>正在连接 MCP Apps...</span><label>宽度 <select data-width><option>680px</option><option>360px</option></select></label><label>主题 <select data-theme><option value="light">浅色</option><option value="dark">深色</option></select></label></header>
-<iframe title="Seywo" style="width:680px" sandbox="allow-scripts allow-same-origin"></iframe><script type="module" src="/host.js"></script></html>'''.encode()
+<header><strong>Seywo</strong><span data-status>正在连接 MCP Apps...</span><label>宽度 <select data-width><option>390px</option><option>680px</option><option>360px</option></select></label><label>主题 <select data-theme><option value="light">浅色</option><option value="dark">深色</option></select></label></header>
+<iframe title="Seywo" style="width:390px" sandbox="allow-scripts allow-same-origin"></iframe><script type="module" src="/host.js"></script></html>'''.encode()
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body, mime, status=200):
@@ -46,6 +46,8 @@ def main():
         def do_GET(self):
             routes = {'/': (shell, 'text/html; charset=utf-8'),
                       '/host.js': (host_js, 'text/javascript; charset=utf-8')}
+            if self.path.startswith('/?'):
+                return self.reply(shell, 'text/html; charset=utf-8')
             if self.path == '/panel':
                 return self.reply((ROOT / 'seywo/ui/panel.html').read_bytes(), 'text/html; charset=utf-8')
             body, mime = routes.get(self.path, (b'Not found', 'text/plain'))
@@ -53,7 +55,8 @@ def main():
 
         def do_POST(self):
             expected = f'http://127.0.0.1:{self.server.server_port}'
-            if (self.path != '/call' or self.headers.get('Origin') != expected
+            tool = {'/call': 'seywo_panel_data', '/model-status': 'seywo_model_status'}.get(self.path)
+            if (not tool or self.headers.get('Origin') != expected
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self.reply(b'Forbidden', 'text/plain', 403)
             size = int(self.headers.get('Content-Length', 0))
@@ -61,7 +64,7 @@ def main():
                 return self.reply(b'Invalid request', 'text/plain', 400)
             try:
                 data = json.loads(self.rfile.read(size))
-                result = asyncio.run(plugin.call_tool('seywo_panel_data', data))
+                result = asyncio.run(plugin.call_tool(tool, data))
                 body = {'content': [item.model_dump(by_alias=True, exclude_none=True) for item in result]}
                 self.reply(json.dumps(body, ensure_ascii=False).encode(), 'application/json')
             except Exception:
@@ -70,7 +73,7 @@ def main():
         def log_message(self, *_):
             pass
 
-    with HTTPServer(('127.0.0.1', args.port), Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
         print(f'Seywo read-only UI preview: http://127.0.0.1:{server.server_port}/', flush=True)
         server.serve_forever()
 

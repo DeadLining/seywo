@@ -28,6 +28,6 @@ jobs:
       - name: Install UI development dependencies
         run: npm ci --prefix tools/seywo-ui
       - name: UI contracts
-        run: node --test seywo/ui/panel.test.mjs
+        run: node --test seywo/ui/*.test.mjs
       - name: Build relocatable marketplace archive
         run: uv run --no-config --no-project --python 3.12 python scripts/package-seywo-plugin.py --output dist
