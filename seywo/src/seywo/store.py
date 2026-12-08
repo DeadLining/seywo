@@ -132,18 +132,20 @@ class Store:
         ):
             raise SourceOwnerMismatch('source cwd differs from the bound project root')
 
-    def capture_source(self, path, chat_id, *, dialogue):
+    def capture_source(self, path, chat_id, *, dialogue, boundary=None):
         from .archive import content_capture
 
         def admit(record):
             if not (isinstance(record, dict) and record.get('type') == 'session_meta'
                     and isinstance(meta := record.get('payload'), dict) and isinstance(meta.get('id'), str)):
                 raise ValueError('first record must identify the explicitly selected chat')
+            if boundary and meta["id"] != chat_id:
+                raise ValueError("chat_identity_unresolved")
             self._require_source_owner(meta)
             require_human(meta)
 
         folder = Path(self.config['_path']).parent / 'inbox' / 'live'
-        return content_capture(path, folder, chat_id, dialogue=dialogue, admit=admit)
+        return content_capture(path, folder, chat_id, dialogue=dialogue, admit=admit, boundary=boundary)
 
     def import_source(self, path: Path, chat_id: str, ordinal: int, *, stream=None) -> dict:
         with self._transaction():
@@ -552,6 +554,8 @@ class Store:
             for chat_id, in args:
                 forget_chat(self.db, chat_id)
             self.db.executemany("DELETE FROM chats WHERE id=?", args)
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='artifact_hidden'").fetchone():
+                self.db.execute('DELETE FROM artifact_hidden WHERE id NOT IN (SELECT id FROM artifact_refs)')
             from .storage_lifecycle import collect_database
             collect_database(self.db)
             self._reindex()

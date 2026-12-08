@@ -82,12 +82,27 @@ def _snapshot(store, source, chat_id):
         return None
 
 
-def record(config, chat_id: str, event: str, transcript: str) -> dict:
+def _window_key(chat_id, window_id):
+    return digest(f"window:{chat_id}:{window_id}")[:32]
+
+
+def window_receipt(config, chat_id, window_id):
+    path = root(config) / 'pending' / (_window_key(chat_id, window_id) + '.json')
+    if not path.exists():
+        return None
+    receipt = _read(path)
+    if (not receipt or receipt.get('window_id') != window_id or receipt.get('chat_id') != chat_id
+            or receipt.get('state') not in {'pending', 'claimed', 'done', 'failed'}):
+        raise ValueError('invalid_window_receipt')
+    return receipt
+
+
+def record(config, chat_id: str, event: str, transcript: str, *, marker=None) -> dict:
     with lifecycle(config):
-        return _record(config, chat_id, event, transcript)
+        return _record(config, chat_id, event, transcript, marker)
 
 
-def _record(config, chat_id: str, event: str, transcript: str) -> dict:
+def _record(config, chat_id: str, event: str, transcript: str, marker=None) -> dict:
     """Persist before returning. Raises only for programming errors."""
     if event not in EVENTS:
         raise ValueError("unsupported hook event")
@@ -99,8 +114,17 @@ def _record(config, chat_id: str, event: str, transcript: str) -> dict:
         with Store(config, read_only=True) as store:
             if store.chat_deleted(chat_id):
                 return {"chat_id": chat_id, "state": "excluded", "error_code": "chat_deleted"}
+            if marker:
+                key = _window_key(chat_id, marker['window_id'])
+                previous = window_receipt(config, chat_id, marker['window_id'])
+                if previous:
+                    return {**previous, 'coalesced': True}
+                capture, _ = store.capture_source(source, chat_id, dialogue=True,
+                                                  boundary=(marker['end'], marker['sha']))
+                frozen = str(capture)
+            else:
+                frozen = _snapshot(store, source, chat_id)
             fingerprint = _fingerprint(source)
-            frozen = _snapshot(store, source, chat_id)
         # Capture before deduplication: metadata can be restored after a rewrite,
         # and a source path alone identifies neither the bytes nor the boundary.
         boundary = {
@@ -112,7 +136,12 @@ def _record(config, chat_id: str, event: str, transcript: str) -> dict:
             # source.  The worker will retry from the original path and turn a
             # persistent capture/import error into a retryable source failure.
             boundary["snapshot_error"] = "snapshot_unavailable"
-        key = digest(json.dumps(boundary, ensure_ascii=False, sort_keys=True))[:32]
+        if marker:
+            boundary['window_id'] = marker['window_id']
+            if marker.get('floor'):
+                boundary['activation_floor'] = marker['floor']
+        else:
+            key = digest(json.dumps(boundary, ensure_ascii=False, sort_keys=True))[:32]
         path = folder / f"{key}.json"
         retry_path = None
         # Match fields as well as the filename so legacy path-only records and
@@ -277,7 +306,7 @@ def imported(config, item: dict, *, snapshot_id: str, cursor) -> None:
 
 
 @_serialized
-def settle_imported(config, chat_id: str, cursor) -> None:
+def settle_imported(config, chat_id: str, cursor) -> int:
     """Finish source ingestion after the semantic transaction reaches a boundary.
 
     Source durability and semantic publication are separate state machines.  A
@@ -286,6 +315,7 @@ def settle_imported(config, chat_id: str, cursor) -> None:
     into an inbox failure.  Only claims without ``imported_snapshot_id`` can be
     source-import failures and those are settled by the importer itself.
     """
+    windows = 0
     for path in (root(config) / "pending").glob("*.json"):
         item = _read(path)
         if (not item or item.get("chat_id") != chat_id or item.get("state") != "claimed"
@@ -295,6 +325,9 @@ def settle_imported(config, chat_id: str, cursor) -> None:
         if end is None or (cursor is not None and tuple(end) <= tuple(cursor)):
             item.update(state="done", error_code=None, updated_at=time.time())
             _write_atomic(path, item)
+            if item.get('window_id'):
+                windows += 1
+    return windows
 
 
 @_serialized
@@ -381,6 +414,10 @@ def resume_turn(config, chat_id: str, transcript: str | None = None) -> bool:
         item = _read(path)
         if (item and item.get('chat_id') == chat_id
                 and item.get('state') in {'pending', 'claimed'}):
+            if item.get('window_id'):
+                from .maintenance_status import read as read_status
+                if not item.get('imported_snapshot_id') or not read_status(config, chat_id)['retry_capture']:
+                    continue
             if item.get('transcript'):
                 sources.add(item['transcript'])
     if not sources:

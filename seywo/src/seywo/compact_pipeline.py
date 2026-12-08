@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 
 from .token_usage import record as record_usage
-from . import compact_schema, inbox
+from . import artifacts, compact_schema, inbox
 from .admission import NonHumanSource
 from .compact_model import (
     MAX_OUTPUT_TOKENS, MAX_REPAIRS, POLICY, CompactValidationError,
@@ -458,7 +458,9 @@ def apply_compact(previous, output, turns, catalog, task_id, *, locks=()):
         if branch["state"] in {"active", "waiting"} or active:
             _branch_state(doc, branch, active=active, locks=locks)
     from .current_view import project_current
-    project_current(doc, output.get("current"), {**item_ids, **virtual_ids}, locks=locks)
+    focus_items = {identity for structure in structures if structure['focus'] == focus
+                   for identity in structure['related_ids']}
+    project_current(doc, output.get("current"), identities, locks=locks, focus_items=focus_items)
     validate_layout(doc)
     validate_phase_changes(previous or empty(), doc)
     return doc, len(added_total), len(touched_total)
@@ -523,7 +525,7 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                 with store.db:
                     store.db.execute("INSERT INTO delta_progress VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET cursor_json=excluded.cursor_json,version=excluded.version,windows=excluded.windows",
                                      (chat_id, encode(state["cursor"]), state.get("version", 0), state.get("windows", 0) + 1))
-            inbox.settle_imported(config, chat_id, state.get("cursor"))
+            report['settled_windows'] = inbox.settle_imported(config, chat_id, state.get("cursor"))
             _write_state(state_path, state)
             report.update(state="done", calls=0, pipeline=PIPELINE, version=state.get("version"), compact_segments=0, deferred_turn=deferred)
             return report
@@ -535,7 +537,7 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
         batch_id = _receipt_id(chat_id, before, after)
         if store.db.execute("SELECT 1 FROM compact_batches WHERE id=? AND state='done'", (batch_id,)).fetchone():
             state["cursor"] = after
-            inbox.settle_imported(config, chat_id, after)
+            report['settled_windows'] = inbox.settle_imported(config, chat_id, after)
             _write_state(state_path, state)
             report.update(state="done", calls=0, pipeline=PIPELINE, version=state.get("version", 0))
             return report
@@ -545,6 +547,7 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
         input_chars = output_chars = input_tokens = output_tokens = 0
         added_count = touched_count = 0
         model_runs = []
+        deliveries = []
         working = current
         base_head = service._head(chat_id)
         try:
@@ -555,8 +558,12 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                 state_ctx, catalog, item_ids = _state_and_catalog(working, chunk)
                 payload_turns = _payload_turns(chunk)
                 payload = request_payload(payload_turns, state_ctx, catalog)
+                files = artifacts.candidates(config, chat_id, chunk)[:artifacts.MAX_OFFERED]
+                if files:
+                    payload["artifact_candidates"] = [[turn, Path(path).name[:100]] for turn, path, _, _ in files]
                 request_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-                prompt = instructions()
+                artifact_prompt = artifacts.PROMPT if files else ""
+                prompt = instructions() + artifact_prompt
                 for attempt in range(MAX_REPAIRS + 1):
                     result = transport.complete_compact(model=transport.model, instructions=prompt, payload=payload, max_output_tokens=MAX_OUTPUT_TOKENS)
                     record_usage(store.db, chat_id, result)
@@ -582,14 +589,16 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                         raise ValueError(result.get("error") or "compact_empty")
                     output_chars += len(json.dumps(result["output"], ensure_ascii=False, separators=(",", ":")))
                     try:
-                        output = validate(result["output"], list(range(len(payload_turns))), set(item_ids))
+                        core, selected = artifacts.selection(result["output"], len(files))
+                        output = validate(core, list(range(len(payload_turns))), set(item_ids))
                         candidate, added, touched = apply_compact(
                             working, output, chunk, catalog, f"{batch_id}:{chunk_index}", locks=locks)
                     except ValueError as exc:
                         if attempt >= MAX_REPAIRS or not str(exc).startswith(("compact_", "new_phase_")):
                             raise
-                        prompt = repair_instructions(exc, result["output"])
+                        prompt = repair_instructions(exc, core) + artifact_prompt
                         continue
+                    deliveries.append((files, selected))
                     working = candidate
                     segment_count += len(output["segments"])
                     break
@@ -602,6 +611,8 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                 raise ValueError("narrative_base_changed")
             with store.db:
                 store.db.execute("BEGIN IMMEDIATE")
+                for files, selected in deliveries:
+                    artifacts.save(store.db, chat_id, files, selected)
                 version = head + 1 if current != service._body(chat_id, head) else head
                 if version != head:
                     service._write(chat_id, version, override, current, encode(Understanding(store)._heads(chat_id)), task_id=batch_id, origin=PIPELINE)
@@ -611,9 +622,9 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                                  (chat_id, encode(cursor), version, state["windows"]))
                 _record(store.db, (batch_id, chat_id, encode(before), encode(after), base_head[0], version, "done", len(turns), segment_count, calls,
                                     input_chars, output_chars, input_tokens, output_tokens, "[]", "[]", None, time.time(), time.time()), model_runs)
-            inbox.settle_imported(config, chat_id, after)
+            report['settled_windows'] = inbox.settle_imported(config, chat_id, after)
             _write_state(state_path, state)
-            report.update(state="done", calls=calls, pipeline=PIPELINE, version=version,
+            report.update(state="done", calls=calls, pipeline=PIPELINE, version=version, changed=version != base_head[0],
                           compact_items=len(current.get("items", [])), compact_segments=segment_count, deferred_turn=deferred,
                           input_chars=input_chars, output_chars=output_chars, input_tokens=input_tokens, output_tokens=output_tokens)
             return report
@@ -677,6 +688,18 @@ def _import_owned(store, config, chat_id, claimed):
         inbox.finish(config, claimed, state="failed",
                      error=str(exc)[:120] or "source_import_failed")
         return False
+    # The capture retains native coordinates for verification and future append
+    # matching. Start semantic processing after the last pre-activation window
+    # only for a new stream with no previously committed chat progress.
+    if floor := claimed.get('activation_floor'):
+        row = store.db.execute(
+            "SELECT ordinal,record_no FROM current_sources WHERE chat_id=? AND ordinal=0 "
+            "AND snapshot_id=? AND byte_end=? AND raw_sha256=? AND kind='compacted'",
+            (chat_id, imported['snapshot_id'], *floor)).fetchone()
+        if row:
+            with store.db:
+                store.db.execute('INSERT OR IGNORE INTO delta_progress VALUES(?,?,0,0)',
+                                 (chat_id, encode(list(row))))
     end = store.db.execute(
         "SELECT ordinal,record_no FROM current_sources WHERE chat_id=? ORDER BY ordinal DESC,record_no DESC LIMIT 1",
         (chat_id,)).fetchone()

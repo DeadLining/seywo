@@ -185,7 +185,7 @@ def capture(source, target):
         return _capture(source, target)
 
 
-def _parts(handle, *, dialogue=False, admit=None):
+def _parts(handle, *, dialogue=False, admit=None, boundary=None):
     """Validate session boundaries on the same stream that supplies the bytes."""
     from .dialogue_capture import MAX_RECORD_BYTES, records
     from .project_scope import SourceOwnerMismatch
@@ -201,7 +201,7 @@ def _parts(handle, *, dialogue=False, admit=None):
             raise SourceOwnerMismatch('multiple session identities in one physical source')
 
     if dialogue:
-        yield from records(handle, check=check if admit else None)
+        yield from records(handle, check=check if admit else None, boundary=boundary)
     elif admit is None:
         yield from iter(lambda: handle.read(BLOCK_BYTES), b'')
     else:
@@ -218,7 +218,7 @@ def _parts(handle, *, dialogue=False, admit=None):
         raise ValueError('empty source')
 
 
-def _capture(source, target, *, dialogue=False, admit=None):
+def _capture(source, target, *, dialogue=False, admit=None, boundary=None):
     """Stream once; publish only after every referenced block is durable."""
     source, target = Path(source), Path(target)
     folder = _objects(target)
@@ -239,7 +239,7 @@ def _capture(source, target, *, dialogue=False, admit=None):
         with open_source(source) as incoming:
             before = os.fstat(incoming.fileno())
             from .archive_chunks import chunks as content_chunks
-            parts = content_chunks(_parts(incoming, dialogue=dialogue, admit=admit))
+            parts = content_chunks(_parts(incoming, dialogue=dialogue, admit=admit, boundary=boundary))
             for data in parts:
                 if len(chunks) == MAX_CHUNKS:
                     raise ValueError("source_archive_capacity")
@@ -281,7 +281,7 @@ def is_dialogue(path):
     return manifest is not None and manifest.get("format") == DIALOGUE_FORMAT
 
 
-def content_capture(source, folder, prefix, *, dialogue=False, admit):
+def content_capture(source, folder, prefix, *, dialogue=False, admit, boundary=None):
     """Canonical immutable locator, independent of legacy capture filenames."""
     source, folder = Path(source).resolve(), Path(folder).resolve()
     temporary = folder / f".{prefix}-{uuid4().hex}.jsonl"
@@ -289,13 +289,15 @@ def content_capture(source, folder, prefix, *, dialogue=False, admit):
         try:
             with source.open("rb") as handle:
                 existing = _manifest(handle)
+            if existing and boundary:
+                raise ValueError("compact_boundary_requires_original")
             projected = existing is not None and existing.get("format") == DIALOGUE_FORMAT
             if existing is not None and source.parent == folder and (not dialogue or projected):
                 if source_digest(source, admit=admit) != (existing["sha256"], existing["bytes"]):
                     raise ValueError("archive identity mismatch")
                 manifest = existing
             else:
-                manifest = _capture(source, temporary, dialogue=dialogue and not projected, admit=admit)
+                manifest = _capture(source, temporary, dialogue=dialogue and not projected, admit=admit, boundary=boundary)
             if dialogue and manifest["bytes"] == 0:
                 raise ValueError("empty dialogue capture")
             tag = "-dialogue" if manifest.get("format") == DIALOGUE_FORMAT else ""

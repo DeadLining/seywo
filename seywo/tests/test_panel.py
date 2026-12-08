@@ -1,7 +1,9 @@
 """Read-only plugin UI data and real version-difference contracts."""
 import asyncio
+import hashlib
 import copy
 import json
+import sqlite3
 
 import pytest
 
@@ -32,6 +34,23 @@ def test_published_panel_is_paged_and_readonly(setup):
         panel.narrative('missing')
     with pytest.raises(ValueError):
         panel.narrative('chat', version=999)
+
+
+def test_chat_picker_follows_codex_name_and_rename(setup, tmp_path, monkeypatch):
+    store, *_ = publish(setup)
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    panel = Panel(store)
+    with sqlite3.connect(tmp_path / 'state_5.sqlite') as catalog:
+        catalog.execute('CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, title TEXT)')
+        catalog.execute("INSERT INTO threads VALUES ('chat', '宿主会话名称', '首次提问')")
+        catalog.commit()
+        assert panel.chats()['results'][0]['title'] == '宿主会话名称'
+        catalog.execute("UPDATE threads SET name='改名后的对话'")
+        catalog.commit()
+        assert panel.chats()['results'][0]['title'] == '改名后的对话'
+        catalog.execute('UPDATE threads SET name=NULL')
+        catalog.commit()
+        assert panel.chats()['results'][0]['title'] == '首次提问'
 
 
 def test_compare_uses_persisted_versions_and_does_not_invent_merges(setup):
@@ -74,18 +93,21 @@ def test_plugin_advertises_self_contained_app_and_tiny_render_result(setup):
     async def check():
         tools = {t.name: t for t in await server.list_tools()}
         meta = tools['seywo_open'] .meta
-        assert meta['ui']['resourceUri'] == meta['openai/outputTemplate'] == 'ui://seywo/panel.html'
+        assert meta['ui']['resourceUri'] == meta['openai/outputTemplate']
         assert meta['openai/ui']['entrypoints'] == [{'type': 'thread'}]
         assert tools['seywo_open'].title == 'Seywo'
         assert tools['seywo_panel_data'].meta['ui']['visibility'] == ['app']
         resources = await server.read_resource(meta['ui']['resourceUri'])
         assert resources[0].mime_type == 'text/html;profile=mcp-app'
+        digest = hashlib.sha256(resources[0].content.encode()).hexdigest()[:16]
+        assert meta['ui']['resourceUri'] == f'ui://seywo/panel/{digest}.html'
         assert 'Seywo' in resources[0].content
         assert '<script src="http' not in resources[0].content
         assert resources[0].meta['ui']['csp']['connectDomains'] == []
         # Saved Chat entries may still request a previously advertised address.
-        for revision in range(1, 15):
-            cached = await server.read_resource(f'ui://seywo/panel-v{revision}.html')
+        aliases = ['ui://seywo/panel.html', 'ui://seywo/panel/0000000000000000.html']
+        for uri in aliases + [f'ui://seywo/panel-v{n}.html' for n in range(1, 15)]:
+            cached = await server.read_resource(uri)
             assert cached[0].content == resources[0].content
             assert cached[0].meta == resources[0].meta
             assert cached[0].mime_type == resources[0].mime_type

@@ -268,3 +268,20 @@ def test_completion_exposes_published_version_for_parallel_panel_reads(config):
 def test_real_backend_error_codes_have_safe_actionable_copy(config, code, phrase):
     status.record(config, 'chat', 'failed', error_code=code)
     assert phrase in status.read(config, 'chat')['message']
+
+
+def test_completion_waits_for_success_and_retries_unflushed_audience(config):
+    from seywo.maintenance_status import completion_delivery, record
+    chat = 'finish-retry'
+    record(config, chat, 'partial', error_code='awaiting_turn_complete', report={'changed': True})
+    record(config, chat, 'failed', error_code='model_output')
+    with completion_delivery(config, chat, agent=True) as notices:
+        assert not notices
+    record(config, chat, 'done', report={'settled_windows': 1})
+    with pytest.raises(BrokenPipeError), completion_delivery(config, chat, agent=False) as notices:
+        assert notices == {'user': 'Seywo 整理完成，对话主线已更新。'}
+        raise BrokenPipeError()
+    with completion_delivery(config, chat, agent=True) as notices:
+        assert notices == dict.fromkeys(('user', 'agent'), 'Seywo 整理完成，对话主线已更新。')
+    with completion_delivery(config, chat, agent=True) as notices:
+        assert not notices

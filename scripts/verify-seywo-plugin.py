@@ -2,6 +2,7 @@
 """Real plugin install + host MCP acceptance, with isolated config and project."""
 import argparse
 from datetime import date
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -158,7 +159,7 @@ def verify(repository=REPOSITORY, *, binary='codex', probe=None):
                          '{"type":"workspace-write"}', 'never'))
                 running = wait_server(request, thread, timeout=240)
                 assert running['runtimeStatus'] == 'connected', running['runtimeStatus']
-                assert len(running['tools']) == 21
+                assert len(running['tools']) == 22
                 hook_inventory = request('hooks/list', {'cwds': [str(workspace)]})
                 plugin_hooks = [hook for entry in hook_inventory['data'] for hook in entry['hooks']
                                 if hook.get('pluginId') == 'seywo@seywo-local']
@@ -244,7 +245,6 @@ def verify(repository=REPOSITORY, *, binary='codex', probe=None):
                 open_meta = running['tools']['seywo_open']['_meta']
                 assert open_meta['openai/ui']['entrypoints'] == [{'type': 'thread'}]
                 assert running['tools']['seywo_open']['title'] == 'Seywo'
-                assert open_meta['ui']['resourceUri'] == 'ui://seywo/panel.html'
                 assert running['tools']['seywo_panel_data']['_meta']['ui']['visibility'] == ['app']
                 assert running['tools']['seywo_retry_maintenance']['_meta']['ui']['visibility'] == ['app']
                 opened = raw_tool('seywo_open', chat_id='plugin-acceptance')
@@ -253,6 +253,8 @@ def verify(repository=REPOSITORY, *, binary='codex', probe=None):
                 resource = request('mcpServer/resource/read', {
                     'threadId': thread, 'server': 'seywo', 'uri': open_meta['ui']['resourceUri']})
                 html = resource['contents'][0]
+                digest = hashlib.sha256(html['text'].encode()).hexdigest()[:16]
+                assert open_meta['ui']['resourceUri'] == f'ui://seywo/panel/{digest}.html'
                 assert html['mimeType'] == 'text/html;profile=mcp-app'
                 assert '<script type="module">' in html['text']
                 assert '<script src="http' not in html['text']

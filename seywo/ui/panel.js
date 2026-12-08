@@ -1,3 +1,5 @@
+import {evidenceMarkdown} from '../../tools/seywo-ui/evidence-markdown.js';
+import {artifactControls} from './artifacts.js';
 import {chrome} from './chrome.js';
 import {workControls} from './work.js';
 /** Project panel controller. Transport is supplied by the MCP Apps entrypoint. */
@@ -33,6 +35,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     const settings = root.querySelector('[data-settings]'), settingsBody = root.querySelector('[data-settings-body]');
     const tabs = root.querySelector('[data-tabs]'), exportButton = root.querySelector('[data-export]');
     const work = workControls({root, el, button, call, showNode, state, edit:actions.editContinuation, reload:() => loadView(true)});
+    const artifacts = artifactControls({root, content, el, button, call, act:actions.artifactAction, state, error});
     const tabButtons = tabs.querySelectorAll('[data-tab]');
     const setTab = active => tabButtons.forEach(b => {
         b.setAttribute('aria-pressed', String(b.dataset.tab === active));
@@ -42,12 +45,14 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     chatTrigger.onclick = () => chatSwitcher.showModal();
     for (const control of chatSwitcher.querySelectorAll('[data-close-chats]')) control.onclick = () => chatSwitcher.close();
     function selectTab(tab) {
-        work.dismiss();
+        work.dismiss(); artifacts.dismiss();
+        exportButton.hidden = tab === 'artifacts';
         state.tab = tab;
         dismissReaders();
         setTab(tab);
         if (chatSwitcher.open) chatSwitcher.close();
         if (tab === 'chat') return selectChat(state.chat);
+        if (tab === 'artifacts') {clearNotice(); empty('正在读取产物…'); return artifacts.load();}
         clearNotice(); empty('正在读取项目进展…');
         return loadWork();
     }
@@ -159,7 +164,8 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         renderMaintenance(); scheduleMaintenance();
         if (completed && generation === maintenanceGeneration) {
             maintenanceCompletionReloaded = true;
-            if (state.tab === 'work') await loadWork();
+            if (state.tab === 'artifacts') await artifacts.load();
+            else if (state.tab === 'work') await loadWork();
             else if (state.chat) await loadView(true);
             else await bootstrap(); // The exact host Chat may now have been imported.
         }
@@ -427,8 +433,9 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     function renderQueue(data, now) {
         const fallback = [...(data.next_steps || []), ...(data.open_questions || [])];
         const queue = data.queue ?? [...new Map(fallback.map(i => [i.id, {...i, resolved:i.status === 'resolved'}])).values()];
-        const primary = queue.find(i => !i.resolved);
-        if (!queue.length || !primary) now.append(el('div', queue.length ? '当前会话待办已全部闭环' : '当前会话暂无待办', 'queue-done-banner'));
+        const questions = new Set((data.open_questions || []).map(i => i.id));
+        const primary = queue.find(i => !i.resolved && !questions.has(i.id));
+        if (!queue.length || queue.every(i => i.resolved)) now.append(el('div', queue.length ? '当前会话待办已全部闭环' : '当前会话暂无待办', 'queue-done-banner'));
         if (!queue.length) return;
         const list = el('div', undefined, 'queue-list');
         const feedback = el('div'); feedback.setAttribute('role', 'status');
@@ -467,6 +474,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             check.setAttribute('aria-pressed', String(item.resolved));
             check.setAttribute('aria-label', `${item.resolved ? '恢复未完成' : '标为已完成'} · ${item.title}`);
             if (item === primary) main.append(el('div', '下一步', 'queue-kicker'));
+            else if (questions.has(item.id)) main.append(el('div', '待解决', 'queue-kicker'));
             main.append(chatNode(item, 'queue-title'));
             if (item.note && !item.resolved) main.append(el('div', item.note, 'queue-sub'));
             row.append(check, main);
@@ -627,7 +635,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                 const box = el('blockquote');
                 section.append(box);
                 detail.append(section);
-                let loaded = false, loading = false, next = ref.start;
+                let loaded = false, loading = false, next = ref.start, excerpt = '';
                 async function readPart() {
                     if (loading || !current())
                         return;
@@ -640,8 +648,10 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                         if (source.error || typeof source.text !== 'string')
                             throw Error('source_unavailable');
                         loaded = true;
-                        box.replaceChildren(el('span', source.text));
-                        box.append(el('small', `${source.source_current ? '已定位原始记录' : '历史快照 · 当前来源可能已变化'} · ${source.char_start}–${source.char_end}`, 'muted'));
+                        excerpt += source.text;
+                        box.replaceChildren(evidenceMarkdown(doc, excerpt));
+                        if (source.source_current === false)
+                            box.append(el('small', '历史快照 · 当前来源可能已变化', 'muted'));
                         if (source.next_start != null && source.next_start < ref.end && source.next_start > next) {
                             next = source.next_start;
                             box.append(button('继续读取', readPart, 'more'));
@@ -699,6 +709,19 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             if (token === state.epoch) content.removeAttribute('aria-busy');
         }
     }
+    async function switchChat(chat) {
+        if (state.tab !== 'artifacts') return selectChat(chat);
+        artifacts.reset();
+        resetMaintenance();
+        state.chat = chat;
+        state.data = null;
+        state.version = null;
+        state.chatEpoch++;
+        chatSwitcher.close();
+        populateChats();
+        for (const key of ['phase-count','compacts','artifact-count']) root.querySelector(`[data-${key}]`).textContent = '';
+        await Promise.all([artifacts.load(), startMaintenance(chat)]);
+    }
     function populateChats() {
         const list = root.querySelector('[data-chat-list]');
         list.replaceChildren();
@@ -706,7 +729,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (state.chat && !chats.some(c => c.chat_id === state.chat)) chats.unshift({chat_id:state.chat, title:'指定对话'});
         for (const chat of chats) {
             const active = chat.chat_id === state.chat;
-            const row = button('', () => selectChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
+            const row = button('', () => switchChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
             row.dataset.chatId = chat.chat_id;
             row.setAttribute('aria-pressed', String(active));
             row.append(el('span',chat.title || '未命名对话'));
@@ -741,6 +764,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         }
     }
     async function selectChat(chat) {
+        artifacts.dismiss(); exportButton.hidden = false;
         state.tab = 'chat';
         setTab('chat');
         work.dismiss(); resetMaintenance();
@@ -750,6 +774,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (chatSwitcher.open) chatSwitcher.close();
         root.querySelector('[data-compacts]').textContent = '';
         root.querySelector('[data-phase-count]').textContent = '';
+        root.querySelector('[data-artifact-count]').textContent = '';
         dismissReaders();
         state.chatEpoch++; state.epoch++;
         content.removeAttribute('aria-busy'); clearNotice(); populateChats();
@@ -794,8 +819,8 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             populateChats();
             root.querySelector('[data-project]').textContent = data.project_name || '项目记忆';
             tabs.hidden = false; exportButton.hidden = false; chatTrigger.hidden = false;
-            if (state.tab === 'work') {
-                await Promise.all([selectTab('work'), startMaintenance(state.chat || state.currentChat || '')]);
+            if (['work','artifacts'].includes(state.tab)) {
+                await Promise.all([selectTab(state.tab), startMaintenance(state.chat || state.currentChat || '')]);
                 return;
             }
             if (!state.chat && data.current_chat_id) {
@@ -853,7 +878,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         };
     }
     async function open(info={}){
-        work.dismiss(); tabs.hidden = true; exportButton.hidden = true;
+        artifacts.reset(); work.dismiss(); tabs.hidden = true; exportButton.hidden = true;
         state.tab = info.initial_view || 'chat'; state.data = null;
         resetMaintenance();state.currentChat=info.current_chat_id||'';
         state.epoch++;state.chatEpoch++;state.bootstrapEpoch++;
@@ -864,7 +889,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (chatSwitcher.open) chatSwitcher.close();
         chatTrigger.hidden = true;
         setTab(state.tab);
-        for (const key of ['compacts','work-count','phase-count']) root.querySelector(`[data-${key}]`).textContent = '';
+        for (const key of ['compacts','work-count','phase-count','artifact-count']) root.querySelector(`[data-${key}]`).textContent = '';
         if (settings.open) settings.close();
         settingsTrigger.hidden=reconnect || !actions.modelStatus;
         if(reconnect){

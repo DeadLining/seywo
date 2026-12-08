@@ -81,7 +81,7 @@ def test_host_entry_serves_relocated_project_and_offline_hook(tmp_path):
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=60)) as session:
                 await session.initialize()
-                assert len((await session.list_tools()).tools) == 21
+                assert len((await session.list_tools()).tools) == 22
                 assert not (project / '.seywo').exists()
                 setup = await session.call_tool('seywo_initialize_project', {})
                 assert not setup.isError
@@ -133,4 +133,6 @@ def test_host_entry_serves_relocated_project_and_offline_hook(tmp_path):
     assert not (installed / '.seywo').exists()
     after = {p.relative_to(project): p.read_bytes() for p in (project / '.seywo').rglob('*') if p.is_file()}
     assert all(after.get(path) == content for path, content in before.items())
-    assert set(after) - set(before) <= {Path(".seywo/maintenance/.lock")}
+    assert set(after) - set(before) <= {Path(".seywo/maintenance/.lock"),
+                                        Path(".seywo/hook-events/.lock"),
+                                        Path(".seywo/hook-events/portable-chat.json")}

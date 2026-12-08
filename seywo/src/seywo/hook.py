@@ -1,7 +1,6 @@
 """Codex lifecycle hook: record a compact boundary, then leave.
 
-Contract: successful compact boundary events never write to stdout. Failures
-may emit one bounded native systemMessage; injection events may also emit context. Always exit 0, with no model or
+Verified compact receipts use a native systemMessage and the next agent context injection. Always exit 0, with no model or
 network call in this process. A compact can rewrite or delete the transcript,
 so PreCompact freezes a filtered dialogue capture first.
 
@@ -16,6 +15,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 from . import inbox, maintenance_status
 from .admission import NonHumanSource, require_human, transcript_meta
@@ -132,11 +132,82 @@ def _emit_notice(config, chat_id, *, output=None, fallback=None):
     except (OSError, ValueError):
         notice = fallback or 'Seywo：无法记录整理状态，请检查磁盘空间和写入权限。'
     if notice or fallback:
-        output['systemMessage'] = notice or fallback
+        output['systemMessage'] = '\n'.join(filter(None, (output.get('systemMessage'), notice or fallback)))
     if output:
         json.dump(output, sys.stdout, ensure_ascii=False)
         sys.stdout.write('\n')
         sys.stdout.flush()
+
+
+def _emit_receipt(config, chat_id, event, *, context=None, fallback=None):
+    from .compact_recovery import delivery
+    try:
+        inject = event in INJECTION_EVENTS
+        with (delivery(config, chat_id, agent=inject) as received,
+              maintenance_status.completion_delivery(config, chat_id, agent=inject) as finished):
+            output = {}
+            user = '\n'.join(filter(None, (received.get('user'), finished.get('user'))))
+            if user:
+                output['systemMessage'] = user
+            text = '\n\n'.join(filter(None, (context, received.get('agent'), finished.get('agent'))))
+            if text:
+                output['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': text}
+            if output or event != 'Stop':
+                _emit_notice(config, chat_id, output=output, fallback=fallback)
+    except (OSError, ValueError):
+        diagnostic(config, chat_id, event, 'receipt_delivery_failed')
+
+
+def diagnostic(config, chat_id, event, result):
+    """Small per-chat ring. Never persist payloads, paths or exception strings."""
+    folder = Path(config['_path']).parent / 'hook-events'
+    path = folder / (chat_id + '.json')
+    from .locking import file_lock
+    try:
+        if folder.is_symlink() or path.is_symlink():
+            return
+        with file_lock(folder / '.lock'):
+            rows = (inbox._read(path) or {}).get('events', [])[-31:]
+            rows.append(dict(event=event, time=time.time(), chat_id=chat_id, result=result))
+            inbox._write_atomic(path, {'events': rows})
+    except (OSError, ValueError):
+        pass
+
+
+def recover_current(config, chat_id, transcript, event):
+    from .compact_recovery import discover
+    from .locking import lifecycle, file_lock
+    try:
+        with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
+            # Capture a final answer only for a previously deferred native turn.
+            # A new recovered marker must not trigger a second unbounded capture.
+            found = discover(config, chat_id, transcript) if transcript else {}
+            if found.get('excluded'):
+                diagnostic(config, chat_id, event, 'skipped_deleted')
+                return
+            queued = found.get('queued')
+            if not queued and event == 'Stop':
+                queued = inbox.resume_turn(config, chat_id, transcript or None)
+            if not queued:
+                # Recover a saved delivery whose process exited before spawning.
+                if any(item.get('window_id') for item in inbox.pending(config, chat_id)):
+                    queued = maintenance_status.read(config, chat_id)['state'] not in {'queued', 'running'}
+            if not queued:
+                diagnostic(config, chat_id, event, 'skipped_no_work')
+                return True
+            maintenance_status.safe_record(config, chat_id, 'queued')
+        diagnostic(config, chat_id, event, 'queued')
+        spawn(Path(config['_path']), chat_id)
+        return True
+    except (SourceOwnerMismatch, NonHumanSource) as exc:
+        diagnostic(config, chat_id, event, 'skipped_foreign' if isinstance(exc, SourceOwnerMismatch) else 'skipped_nonhuman')
+        if event == 'Stop' and isinstance(exc, SourceOwnerMismatch):
+            print(json.dumps({'systemMessage': OWNER_NOTICE}, ensure_ascii=False))
+    except (OSError, ValueError, sqlite3.Error):
+        diagnostic(config, chat_id, event, 'enqueue_failed')
+        maintenance_status.safe_record(config, chat_id, 'failed', error_code='queue_write_failed')
+        if event == 'Stop':
+            _emit_notice(config, chat_id)
 
 
 def main() -> int:
@@ -156,11 +227,12 @@ def main() -> int:
     transcript = payload.get("transcript_path") or ""
     if transcript and not isinstance(transcript, str):
         return 0
+    nonhuman = False
     if transcript:
         try:
             chat_id = chat_identity(transcript, chat_id)
         except NonHumanSource:
-            return 0
+            nonhuman = True
     try:
         config_path = find_config(payload.get("cwd") or os.getcwd(), chat_id=chat_id,
                                   report_unverified=event in BOUNDARY_EVENTS)
@@ -179,25 +251,17 @@ def main() -> int:
         "enabled"
     ) is not True:
         return 0
+    diagnostic(config, chat_id, event, 'received')
+    if nonhuman:
+        diagnostic(config, chat_id, event, 'skipped_nonhuman')
+        return 0
     if event in {'SessionStart', 'SessionEnd'}:
         _spawn_deletion(config_path, settle=event == 'SessionEnd')
     if event == 'SessionEnd':
         return 0
     if event == 'Stop':
-        try:
-            from .locking import lifecycle, file_lock
-            with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
-                if not inbox.resume_turn(config, chat_id, transcript or None):
-                    return 0
-                saved = maintenance_status.safe_record(config, chat_id, 'queued')
-            spawn(config_path, chat_id)
-            if not saved:
-                _emit_notice(config, chat_id, fallback='Seywo：补全任务已保存，但无法记录整理状态。')
-        except SourceOwnerMismatch:
-            print(json.dumps({'systemMessage': OWNER_NOTICE}, ensure_ascii=False))
-        except (OSError, ValueError):
-            maintenance_status.safe_record(config, chat_id, 'failed', error_code='queue_write_failed')
-            _emit_notice(config, chat_id)
+        if recover_current(config, chat_id, transcript, event):
+            _emit_receipt(config, chat_id, event)
         return 0
     if event in BOUNDARY_EVENTS:
         try:
@@ -205,35 +269,50 @@ def main() -> int:
             # Keep queue publication and its visible state in the same ordering
             # as the worker's final check/release of inbox ownership.
             with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
-                boundary = inbox.record(config, chat_id, event, transcript)
+                if event == 'PostCompact' and transcript and Path(transcript).is_file():
+                    from .compact_recovery import discover
+                    found = discover(config, chat_id, transcript)
+                    if found.get('excluded'):
+                        diagnostic(config, chat_id, event, 'skipped_deleted')
+                        return 0
+                    if found.get('has_marker'):
+                        if not found['queued']:
+                            diagnostic(config, chat_id, event, 'skipped_already_received')
+                            _emit_receipt(config, chat_id, event)
+                            return 0
+                        boundary = {'state': 'pending'}
+                    else:
+                        boundary = inbox.record(config, chat_id, event, transcript)
+                else:
+                    boundary = inbox.record(config, chat_id, event, transcript)
                 if boundary['state'] == 'excluded':
+                    diagnostic(config, chat_id, event, 'skipped_deleted')
                     return 0
+                diagnostic(config, chat_id, event, 'queued')
                 saved = maintenance_status.safe_record(config, chat_id, 'queued')
         except SourceOwnerMismatch:
+            diagnostic(config, chat_id, event, 'skipped_foreign')
             print(json.dumps({'systemMessage': OWNER_NOTICE}, ensure_ascii=False))
             return 0
         except UnsupportedStorage:
+            diagnostic(config, chat_id, event, 'enqueue_failed')
             maintenance_status.safe_record(config, chat_id, 'blocked', error_code='storage_schema_unsupported')
             _emit_notice(config, chat_id)
             return 0
         except (OSError, ValueError, sqlite3.Error):
+            diagnostic(config, chat_id, event, 'enqueue_failed')
             maintenance_status.safe_record(config, chat_id, 'failed', error_code='queue_write_failed')
             _emit_notice(config, chat_id, fallback='Seywo：本次整理任务无法保存，请检查磁盘空间和写入权限。')
             return 0
         spawn(config_path, chat_id)
-        if not saved:
-            _emit_notice(config, chat_id, fallback='Seywo：整理任务已保存，但无法记录状态，请检查磁盘空间和写入权限。')
+        fallback = None if saved else 'Seywo：整理任务已保存，但无法记录状态，请检查磁盘空间和写入权限。'
+        if event == 'PostCompact':
+            _emit_receipt(config, chat_id, event, fallback=fallback)
         else:
-            _emit_notice(config, chat_id)
+            _emit_notice(config, chat_id, fallback=fallback)
         return 0
-    output = {}
-    try:
-        context = resume_context(config_path, chat_id)
-        if context:
-            output['hookSpecificOutput'] = {'hookEventName': event, 'additionalContext': context}
-    except (OSError, ValueError):
-        pass
-    _emit_notice(config, chat_id, output=output)
+    context = resume_context(config_path, chat_id)
+    _emit_receipt(config, chat_id, event, context=context)
     return 0
 
 

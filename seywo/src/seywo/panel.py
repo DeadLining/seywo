@@ -5,6 +5,7 @@ from pathlib import Path
 from .narrative import Narrative, empty
 from . import panel_queue
 from .panel_work import event_time
+from .plugin_context import host_chat_titles
 from .project_scope import project_label
 from .retrieval import Retrieval, identity, integer, page, snapshot
 
@@ -62,12 +63,14 @@ class Panel:
         chats = self.reader.scope()
         rows = []
         # Hydrate only the requested page, never all chat histories.
-        for chat in chats[offset:offset + limit + 1]:
+        page_ids = chats[offset:offset + limit + 1]
+        names = host_chat_titles(page_ids)
+        for chat in page_ids:
             version, _ = Narrative(self.store)._head(chat)
             doc = Narrative(self.store)._body(chat, version)
             goals = set(doc['overview'].get('goal_item_ids', []))
             title = next((i.get('title', '') for i in doc['items'] if i['id'] in goals), '')
-            rows.append({'chat_id': chat, 'title': title or '未命名对话', 'version': version,
+            rows.append({'chat_id': chat, 'title': names.get(chat) or title or '未命名对话', 'version': version,
                          'node_count': sum(not i.get('hidden') for i in doc['items'])})
         result = page(rows, limit=limit, max_bytes=32000)
         result['retrieval']['offset'] = offset
@@ -111,7 +114,7 @@ class Panel:
         result['queue'] = [dict(short_node(item, chat_id, view['version']),
                                 resolved=marks.get(item['id'], item.get('status') == 'resolved'),
                                 note=(item.get('content') or '')[:160] if item.get('content') != item['title'] else '')
-                           for identity in panel_queue.queue_ids(doc, marks) if (item := visible.get(identity))]
+                           for identity in panel_queue.queue_ids(doc) if (item := visible.get(identity))]
         result['phase_details'] = self._phase_details(doc, visible, chat_id, view['version'])
         return result
 

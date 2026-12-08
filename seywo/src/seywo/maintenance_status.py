@@ -4,6 +4,7 @@ No transcript, model response or raw exception is stored here. Reads never write
 or call a model. Kernel writer locks distinguish an interrupted worker from a
 long model call without heartbeat writes or an extra background service.
 """
+from contextlib import contextmanager
 import json
 import math
 from pathlib import Path
@@ -178,7 +179,48 @@ def record(config, chat_id, state, *, error_code=None, report=None, retry_captur
             if type(report.get('version')) is int and report['version'] >= 0:
                 data['published_version'] = report['version']
             data['calls'] = max(0, int(report.get('calls') or 0))
+        # PreCompact can publish before the native window exists. Carry its
+        # change forward until the corresponding verified window is settled.
+        completion = old.get('completion', {})
+        report = report or {}
+        if report.get('changed'):
+            completion['changed'] = True
+        if settled := report.get('settled_windows'):
+            completion['windows'] = completion.get('windows', 0) + settled
+        if state == 'done' and completion.get('windows'):
+            count = completion.pop('windows')
+            changed = completion.pop('changed', False)
+            completion['last_changed'] = changed
+            for audience in ('user', 'agent'):
+                total, prior_change = completion.get(audience, (0, False))
+                completion[audience] = [total + count, changed or prior_change]
+        if completion:
+            data['completion'] = completion
         _atomic_write(path, json.dumps(data, ensure_ascii=False, sort_keys=True) + '\n')
+
+
+@contextmanager
+def completion_delivery(config, chat_id, *, agent):
+    """Consume only the audiences included in successfully flushed Hook output."""
+    path = _path(config, chat_id)
+    if not path.is_file():
+        yield {}
+        return
+    with file_lock(path.parent / '.lock'):
+        completion = _load(path).get('completion', {})
+        notices = {}
+        for audience in (('user', 'agent') if agent else ('user',)):
+            if audience in completion:
+                count, changed = completion[audience]
+                prefix = 'Seywo 整理完成' if count == 1 else f'Seywo 已完成 {count} 次压缩整理'
+                notices[audience] = prefix + ('，对话主线已更新。' if changed else '，对话主线无变化。')
+        yield notices
+        if notices:
+            # take_notice may have acknowledged an independent failure during output.
+            data = _load(path)
+            for audience in notices:
+                data['completion'].pop(audience)
+            _atomic_write(path, json.dumps(data, ensure_ascii=False, sort_keys=True) + '\n')
 
 
 def safe_record(config, chat_id, state, **kwargs):
@@ -219,8 +261,11 @@ def read(config, chat_id, *, db=None):
         message = '任务已保存，正在等待后台整理。'
     from .storage_lifecycle import status as storage_status
     waiting = state == 'partial' and code == 'awaiting_turn_complete'
+    title = '等待本轮回答结束' if waiting else TITLES[state]
+    if state == 'done' and data.get('completion', {}).get('last_changed') is False:
+        title = '对话主线无变化'
     return {'storage': storage_status(config if isinstance(config, dict) else {'_path': str(config)}),
-            'chat_id': chat_id, 'state': state, 'title': '等待本轮回答结束' if waiting else TITLES[state], 'message': message,
+            'chat_id': chat_id, 'state': state, 'title': title, 'message': message,
             'retryable': state in FAILURES and code != 'storage_schema_unsupported', 'waiting_for_turn': waiting, 'updated_at': _stamp(data.get('updated_at')),
             'retry_capture': waiting or (state == 'failed' and data.get('retry_capture') is True),
             'last_success_at': _stamp(data.get('last_success_at')),

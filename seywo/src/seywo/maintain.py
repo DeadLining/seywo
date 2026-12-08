@@ -56,13 +56,15 @@ def _run_chat_owned(config, chat_id):
         if handle is None:
             return {"state": "busy", "calls": 0, "chat_id": chat_id}
         totals, windows = {}, []
+        changed = False
         maintenance_status.safe_record(config, chat_id, "running")
         try:
             while True:
                 report = _run_chat(config, chat_id)
-                for key in ('calls', 'input_chars', 'output_chars', 'input_tokens', 'output_tokens', 'compact_segments'):
+                for key in ('calls', 'input_chars', 'output_chars', 'input_tokens', 'output_tokens', 'compact_segments', 'settled_windows'):
                     if key in report:
                         totals[key] = totals.get(key, 0) + report[key]
+                changed |= report.get('changed') is True
                 windows.extend(report.get('windows', []))
                 # The Hook publishes under the same inbox lock. Checking for
                 # work and releasing ownership must be one serialized step:
@@ -71,7 +73,7 @@ def _run_chat_owned(config, chat_id):
                 with file_lock(inbox.root(config) / '.lock'):
                     if report.get('state') in {'done', 'idle'} and inbox.pending(config, chat_id):
                         continue
-                    completed = {**report, **totals, 'windows': windows}
+                    completed = {**report, **totals, 'windows': windows, 'changed': changed}
                     receipt_state = report.get('state')
                     failed = inbox.failed(config, chat_id)
                     if receipt_state in {'done', 'idle'} and failed:

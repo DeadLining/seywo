@@ -141,6 +141,16 @@ start within 60 seconds becomes retryable. The panel polls active work every
 four seconds for at most five minutes, pausing when hidden; it then offers
 manual status refresh. Completion refreshes the mainline once.
 
+A verified compact marker and its durable capture produce one short receipt per Chat
+window. `PostCompact` or `Stop` surfaces it to the user via `systemMessage`.
+The next `SessionStart` or `UserPromptSubmit` includes the receipt in the agent's
+`additionalContext`, alongside the existing mainline. Panel recovery queues both
+notifications for the next eligible Hook. Several outstanding receipts share one
+message with a count. Once a verified window finishes, the worker saves a separate
+completion receipt indicating whether the narrative changed. The next eligible
+Hook delivers it to the user and agent independently. Idle workers and retries of
+already settled windows produce no new completion receipt.
+
 Failures produce a bounded native Hook `systemMessage` at the next
 SessionStart/UserPromptSubmit, once per failure. Immediate queue/launch errors
 can report at the Compact boundary. Hook exit remains zero so Codex can continue.

@@ -122,9 +122,9 @@ class _OversizedRecord:
         value = json.loads(literal)
         return value if schema is not None else None
 
-    def record(self):
+    def record(self, schema=_RECORD):
         try:
-            value = self.value(_RECORD)
+            value = self.value(schema)
             self._space()
             if self._peek():
                 raise ValueError("invalid source record JSON: trailing content")
@@ -190,7 +190,7 @@ def _retain(record):
     return row or {"type": "unparsed"}
 
 
-def records(handle, *, check=None):
+def records(handle, *, check=None, boundary=None):
     """Yield one small JSON row per source line, with original byte provenance."""
     offset = 0
     while raw := handle.readline(_CHUNK):
@@ -211,6 +211,12 @@ def records(handle, *, check=None):
             raise ValueError("source_record_too_large: retained dialogue record")
         yield encoded
         offset += size
+        if boundary and offset >= boundary[0]:
+            if (offset, sha) != boundary or row.get("type") != "compacted" or not complete:
+                raise ValueError("compact_boundary_changed")
+            return
+    if boundary:
+        raise ValueError("compact_boundary_missing")
 
 
 def coordinates(record, start):

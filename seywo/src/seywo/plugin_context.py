@@ -53,28 +53,54 @@ def catalog_home(*, plugin_root=None):
     return Path.home() / '.codex'
 
 
-def host_workspace(context, *, home=None):
-    thread = host_thread_id(context)
-    if thread is None:
-        return None
+def _open_catalog(home=None):
     directory = Path(home) if home is not None else catalog_home()
     # Schema version, not modification time. Never fall back to an older catalog
     # when the active schema exists but lacks this exact thread.
     catalogs = [(int(match[1]), path) for path in directory.glob('state_*.sqlite')
                 if (match := re.fullmatch(r'state_(\d+)\.sqlite', path.name))]
     if not catalogs:
-        return None
+        raise FileNotFoundError('Codex catalog unavailable')
     path = max(catalogs, key=lambda item: item[0])[1]
+    return closing(sqlite3.connect(sqlite_uri(path.resolve(), mode='ro'), uri=True, timeout=1))
+
+
+def host_chat_titles(chat_ids):
+    """Resolve just the admitted page of chat IDs against the live host catalog."""
+    if not chat_ids:
+        return {}
+    placeholders = ','.join('?' for _ in chat_ids)
     try:
-        with closing(sqlite3.connect(sqlite_uri(path.resolve(), mode='ro'), uri=True, timeout=1)) as db:
-            db.execute('PRAGMA query_only=ON')
-            row = db.execute('SELECT cwd FROM threads WHERE id=?', (thread,)).fetchone()
+        with _open_catalog() as db:
+            rows = db.execute(f'SELECT id, name, title FROM threads WHERE id IN ({placeholders})', chat_ids)
+            return {chat: (name or '').strip() or (title or '').strip() for chat, name, title in rows}
+    except (sqlite3.Error, OSError):
+        return {}
+
+
+def _catalog_path(context, column, *, home=None):
+    thread = host_thread_id(context)
+    if thread is None:
+        return None
+    try:
+        with _open_catalog(home) as db:
+            row = db.execute(f'SELECT {column} FROM threads WHERE id=?', (thread,)).fetchone()
     except (sqlite3.Error, OSError):
         return None
     if row is None or not isinstance(row[0], str):
         return None
     root = Path(row[0])
-    return root if root.is_absolute() and root.is_dir() else None
+    return root if root.is_absolute() else None
+
+
+def host_workspace(context, *, home=None):
+    path = _catalog_path(context, 'cwd', home=home)
+    return path if path and path.is_dir() else None
+
+
+def host_transcript(context):
+    path = _catalog_path(context, 'rollout_path')
+    return path if path and path.is_file() else None
 
 
 def current_chat(store, context):

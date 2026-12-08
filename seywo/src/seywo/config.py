@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+from time import time as activation_time
 from pathlib import Path
 from uuid import uuid4
 
@@ -72,12 +73,19 @@ def load_config(path: Path) -> dict:
 
 def enable_plugin_hook(config_path: Path) -> dict:
     """Enable the bundled lifecycle pipeline after explicit plugin setup."""
+    return set_hook_enabled(config_path, True)
+
+
+def set_hook_enabled(config_path, enabled):
     path = config_path.expanduser().absolute()
-    from .locking import file_lock
     with file_lock(path.parent / ".init.lock"):
         current = load_config(path)
         data = {k: v for k, v in current.items() if not k.startswith("_")}
-        data["hook"] = {"enabled": True}
+        if data.get("hook", {}).get("enabled") is enabled:
+            return data["hook"]
+        if enabled:
+            data["hook_enabled_at"] = activation_time()
+        data["hook"] = {"enabled": enabled}
         _atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         return data["hook"]
 
@@ -128,6 +136,7 @@ def _initialize_locked(root: Path, state: Path, *, plugin_hook: bool = False, sk
                 "project_root": str(root), "database": "index.sqlite3",
                 "automatic_maintenance": False, "hook": {"enabled": False}}
         if plugin_hook:
+            data["hook_enabled_at"] = activation_time()
             data["hook"] = {"enabled": True}
         # The project lock serializes creators; atomic publication prevents partial JSON.
         _atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")

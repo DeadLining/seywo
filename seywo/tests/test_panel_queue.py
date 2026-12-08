@@ -54,7 +54,7 @@ def test_stage_evidence_links_to_pinned_node_without_loading_full_records(setup)
     assert 'evidence' not in details['evidence'][0]
 
 
-def test_checked_item_can_be_reopened_after_priorities_change(setup):
+def test_historical_checkmark_cannot_restore_a_superseded_priority(setup):
     from test_s3 import amend
     store, _, _, service, _, _, _ = publish(setup, priorities)
     panel = Panel(store)
@@ -63,10 +63,10 @@ def test_checked_item_can_be_reopened_after_priorities_change(setup):
     panel.toggle_queue(**args)
     view = amend(service, service.read('chat'), 'overview', 'overview', {'open_question_ids': []})
     line = panel.mainline('chat')
-    assert [(r['id'], r['resolved']) for r in line['queue']] == [(item_id, True)]
-    panel.toggle_queue(**{**args, 'resolved': False, 'base_version': view['version'],
-                          'override_revision': view['override_revision']})
-    assert panel.mainline('chat')['queue'][0]['resolved'] is False
+    assert line['queue'] == []
+    with pytest.raises(ValueError, match='invalid_queue_item'):
+        panel.toggle_queue(**{**args, 'resolved': False, 'base_version': view['version'],
+                              'override_revision': view['override_revision']})
 
 
 def test_registered_queue_tool_writes_then_reads_via_plugin(setup):

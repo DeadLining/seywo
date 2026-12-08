@@ -138,6 +138,21 @@ test('unpublished Chat has a clear empty state and source errors stay human-read
     assert.match(g.root.textContent, /这处原文暂时无法读取/);
     assert.doesNotMatch(g.root.textContent, /private\/path|undefined/);
 });
+test('evidence renders Markdown tables, emphasis and code with inert embedded content', async () => {
+    const f = fixture();
+    const text = '| 场景 | 处理 |\n|---|---|\n| 自动收录 | **确认** `文件` |\n\n1. 检查\n\n```js\nfoo();\n```\n\n<img src="local"> ![历史图片](example.png)';
+    await mountPanel(f.root, args => args.view === 'source' ? {text} : f.call(args), {chat_id:'chat-a'});
+    f.root.querySelector('[data-node]').click();
+    await tick();
+    const quote = f.root.querySelector('.source-section blockquote');
+    assert.equal(quote.querySelector('table th').textContent, '场景');
+    assert.equal(quote.querySelector('td strong').textContent, '确认');
+    assert.equal(quote.querySelector('td code').textContent, '文件');
+    assert.equal(quote.querySelector('ol li').textContent, '检查');
+    assert.equal(quote.querySelector('pre code').textContent, 'foo();');
+    assert.equal(quote.querySelector('img'), null);
+    assert.match(quote.textContent, /<img src="local">/);
+});
 test('loads only expanded evidence and supports bounded continuation', async () => {
     const f = fixture();
     const base = f.call;
@@ -147,7 +162,7 @@ test('loads only expanded evidence and supports bounded continuation', async () 
             return { results: [{ item: { title: '来源分页', evidence: [{ event_id: 'e1', snapshot_id: 's', start: 0, end: 5000 }, { event_id: 'e2', snapshot_id: 's', start: 0, end: 10 }] } }] };
         if (args.view === 'source') {
             reads.push(args);
-            return { text: args.start ? '后续原文' : '开头原文', source_current: true, char_start: args.start, char_end: args.end, next_start: args.end < 5000 ? args.end : null };
+            return { text: args.start ? '后续原文' : '开头原文', source_current: args.event_id === 'e1', char_start: args.start, char_end: args.end, next_start: args.end < 5000 ? args.end : null };
         }
         return base(args);
     }, { chat_id: 'chat-a' });
@@ -155,6 +170,7 @@ test('loads only expanded evidence and supports bounded continuation', async () 
     await tick();
     assert.equal(reads.length, 1);
     assert.equal(reads[0].end, 4000);
+    assert.equal(f.root.querySelector('.source-section blockquote').textContent, '开头原文继续读取');
     [...f.root.querySelectorAll('button')].find(b => b.textContent === '继续读取').click();
     await tick();
     assert.equal(reads[1].start, 4000);
@@ -164,6 +180,7 @@ test('loads only expanded evidence and supports bounded continuation', async () 
     second.open = true;
     await tick();
     assert.equal(reads[2].event_id, 'e2');
+    assert.equal(second.querySelector('blockquote').textContent, '开头原文历史快照 · 当前来源可能已变化');
 });
 test('native entrypoint can bind an existing project without automatic initialization', async () => {
     const f=fixture();let selected;
@@ -269,6 +286,8 @@ test('places the goal and queue before the spine and preserves node links', asyn
     assert.ok(now.compareDocumentPosition(spine) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
     assert.equal(now.querySelector('.goal-text [data-node]').dataset.node, 'obj-g');
     assert.equal(now.querySelector('.queue-title').dataset.node, 'obj-q');
+    assert.equal(now.querySelector('.queue-kicker').textContent, '待解决');
+    assert.equal(now.querySelector('.is-primary'), null);
 });
 
 test('packages the approved sidebar theme and keeps operational controls readable', () => {
@@ -1093,4 +1112,30 @@ test('a pending save settles before reopened settings read; a rejected save pres
     assert.equal(reads, 1);
     settle({saved:true}); await tick();
     assert.equal(reads, 2);
+});
+
+test('artifact tab scopes reads, previews text safely, and removes from the selected scope', async () => {
+    const f=fixture(), reads=[], edits=[];
+    const row={id:'file',chat_id:'chat-a',name:'report.md'};
+    const call = async args => {
+        reads.push(args);
+        if (args.view === 'artifacts') return {items:[row], total:1};
+        if (args.view === 'artifact_preview') return {text:'<script>fixture</script>', available:true};
+        if (args.view === 'artifact_detail') return {quote:'给我报告',available:true};
+        return f.call(args);
+    };
+    await mountPanel(f.root,call,{chat_id:'chat-a'},{artifactAction:async args=>{edits.push(args);return {saved:true};}});
+    assert.equal(reads.some(r=>r.view==='artifacts'),false);
+    f.root.querySelector('[data-tab="artifacts"]').click();await tick();
+    assert.equal(reads.at(-1).chat_id,'chat-a');
+    f.root.querySelector('.artifact-file').click();await tick();
+    assert.equal(f.root.querySelector('dialog[open] pre').textContent,'<script>fixture</script>');
+    assert.equal(f.root.querySelector('dialog script'),null);
+    f.root.querySelector('dialog[open] .dlg-head button').click();
+    f.root.querySelector('.artifact-tools .work-switch button:last-child').click();await tick();
+    assert.equal(reads.at(-1).chat_id,undefined);
+    f.root.querySelector('[aria-label="report.md 更多操作"]').click();await tick();
+    f.root.querySelector('dialog[open] .artifact-remove').click();await tick();
+    assert.deepEqual(edits,[{action:'remove_project', object_id:'file',chat_id:'chat-a'}]);
+    f.dom.window.close();
 });

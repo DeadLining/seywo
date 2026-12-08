@@ -24,10 +24,11 @@ def _compact(args):
     from . import inbox, maintain
     config = load_config(args.config)
     if args.compact_command == "enable":
-        data = json.loads(Path(config["_path"]).read_text(encoding='utf-8'))
-        data["hook"] = {"enabled": not args.disable}
-        Path(config["_path"]).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')
-        return {"config": config["_path"], "hook": data["hook"]}
+        from .config import set_hook_enabled
+        return {"config": config["_path"], "hook": set_hook_enabled(Path(config["_path"]), not args.disable)}
+    if args.compact_command == "preview":
+        from .compact_recovery import preview
+        return preview(config, args.chat, args.transcript)
     if args.compact_command == "status":
         return {"pending": [{k: i[k] for k in ("id", "chat_id", "event", "state", "attempts", "error_code")}
                             for i in inbox.pending(config)],
@@ -81,6 +82,9 @@ def main(argv=None, *, sdk=nullcontext):
     enable = actions.add_parser("enable")
     enable.add_argument("--disable", action="store_true")
     actions.add_parser("status")
+    preview = actions.add_parser("preview", help="Read-only missed compact markers for this exact chat")
+    preview.add_argument("--chat", required=True)
+    preview.add_argument("--transcript", required=True, type=Path)
     retry = actions.add_parser("retry")
     retry.add_argument("--chat", required=True)
     run = actions.add_parser("run")

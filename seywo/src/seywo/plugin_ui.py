@@ -1,5 +1,6 @@
 """MCP App resource and app-only read tools for the installed plugin."""
 import asyncio
+import hashlib
 import sqlite3
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,7 @@ from .project_scope import project_label
 from .plugin_context import current_chat, host_thread_id, catalog_home
 from .retrieval import Retrieval, serialize, snapshot
 from .settings import provider_status, read_provider, save_provider, use_codex, validate_endpoint
-from . import token_usage
+from . import artifacts, token_usage
 from .transport import Transport
 from .codex_transport import CodexTransport, DEFAULT_MODEL, model_selection
 from .codex_runtime import (list_models as list_codex_models, error_message,
@@ -21,26 +22,37 @@ from .codex_runtime import (list_models as list_codex_models, error_message,
 from .store import Store
 
 # Chat entries retain this URI across plugin updates.
-RESOURCE_URI = 'ui://seywo/panel.html'
+_PANEL_PATH = Path(__file__).resolve().parents[2] / 'ui' / 'panel.html'
 _CACHED_PANEL_URIS = tuple(f'ui://seywo/panel-v{n}.html' for n in range(1, 15))
 
 
 def register_panel(server, resolve_config, initialize_bound):
     readonly = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 
-    def seywo_panel_resource() -> str:
-        return (Path(__file__).resolve().parents[2] / 'ui' / 'panel.html').read_text(encoding='utf-8')
+    # Bind the advertised cache key and the served document to the same bytes.
+    html = _PANEL_PATH.read_text(encoding='utf-8')
+    revision = hashlib.sha256(html.encode()).hexdigest()[:16]
+    resource_uri = f'ui://seywo/panel/{revision}.html'
 
-    for uri in (RESOURCE_URI, *_CACHED_PANEL_URIS):
-        server.resource(uri, name='Seywo', mime_type='text/html;profile=mcp-app',
-                        meta={'ui': {'prefersBorder': False, 'permissions': {'clipboardWrite': {}},
-                                     'csp': {'connectDomains': [], 'resourceDomains': []}},
-                              'openai/widgetDescription': '项目对话主线、当前重点与按需原文回溯'})(seywo_panel_resource)
+    def seywo_panel_resource() -> str:
+        return html
+
+    resource_options = dict(name='Seywo', mime_type='text/html;profile=mcp-app',
+                            meta={'ui': {'prefersBorder': False, 'permissions': {'clipboardWrite': {}},
+                                         'csp': {'connectDomains': [], 'resourceDomains': []}},
+                                  'openai/widgetDescription': '项目对话主线、当前重点与按需原文回溯'})
+    for uri in (resource_uri, 'ui://seywo/panel.html', *_CACHED_PANEL_URIS):
+        server.resource(uri, **resource_options)(seywo_panel_resource)
+
+    # Existing chats may request an earlier revision after the plugin is updated.
+    @server.resource('ui://seywo/panel/{revision}.html', **resource_options)
+    def saved_panel(revision: str) -> str:
+        return html
 
     @server.tool(title='Seywo',
                  annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
-                 meta={'ui': {'resourceUri': RESOURCE_URI, 'visibility': ['model', 'app']},
-                       'openai/outputTemplate': RESOURCE_URI,
+                 meta={'ui': {'resourceUri': resource_uri, 'visibility': ['model', 'app']},
+                       'openai/outputTemplate': resource_uri,
                        'openai/ui': {'entrypoints': [{'type': 'thread'}]},
                        'openai/toolInvocation/invoking': '正在打开项目记忆',
                        'openai/toolInvocation/invoked': 'Seywo 已就绪'})
@@ -48,8 +60,8 @@ def register_panel(server, resolve_config, initialize_bound):
         """Open the Seywo panel for this project. Pass an imported chat_id only when known.
 
         Without chat_id, default to the exact host thread only if it is already an admitted Chat.
-        First open initializes only the bound project and enables its Hook. Existing settings
-        are reused. No chat import or model calls. Detailed data is loaded by the app.
+        First open enables the bound project. Opening the current chat schedules verified
+        missed compacts in the background. Detailed data is loaded by the app.
         """
         path = None
         try:
@@ -78,6 +90,11 @@ def register_panel(server, resolve_config, initialize_bound):
                 if chat_id is not None:
                     store.require_human_chat(chat_id)
                 identity, default = current_chat(store, server.get_context())
+                if identity and chat_id in (None, identity) and store.config.get('hook', {}).get('enabled'):
+                    from .plugin_context import host_transcript
+                    from .hook import recover_current
+                    if source := host_transcript(server.get_context()):
+                        await asyncio.to_thread(recover_current, store.config, identity, source, 'PanelOpen')
                 info = {'project_root': store.config['project_root'], 'chat_id': chat_id or default,
                         'initial_view': 'chat',
                         'project_name': project_label(path.parent.parent),
@@ -234,10 +251,19 @@ def register_panel(server, resolve_config, initialize_bound):
             return serialize(toggle_queue(store, chat_id=chat_id, item_id=item_id, resolved=resolved,
                                           base_version=base_version, override_revision=override_revision))
 
+    @server.tool(annotations=app_only_write, structured_output=False,
+                 meta={'ui': {'visibility': ['app']}})
+    async def seywo_artifact_action(chat_id: str, object_id: str, action: Literal['add','remove','remove_project','open'],
+                                    event_id: str | None = None, snapshot_id: str | None = None) -> str:
+        """Apply the user's artifact action to an indexed reference in the bound project."""
+        path = await resolve_config(server.get_context())
+        with Store(load_config(path)) as store:
+            return serialize(artifacts.edit(store,chat_id,object_id,action,event_id,snapshot_id))
+
     @server.tool(annotations=readonly, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
     async def seywo_panel_data(
-        view: Literal['token_usage', 'work', 'work_history', 'continuation', 'chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
+        view: Literal['artifacts','artifact_history','artifact_detail','artifact_preview','token_usage', 'work', 'work_history', 'continuation', 'chats', 'mainline', 'narrative', 'versions', 'changes', 'node', 'source', 'maintenance'],
         chat_id: str | None = None, version: int | None = None,
         phase_id: str | None = None, branch_id: str | None = None,
         object_id: str | None = None, event_id: str | None = None,
@@ -248,7 +274,14 @@ def register_panel(server, resolve_config, initialize_bound):
         path = await resolve_config(server.get_context())
         with Store(load_config(path), read_only=True) as store, snapshot(store):
             panel = Panel(store)
-            if view == 'token_usage':
+            if view in ('artifacts', 'artifact_history'):
+                if chat_id:
+                    store.require_human_chat(chat_id)
+                reader = artifacts.listing if view == 'artifacts' else artifacts.history
+                result = reader(store, chat_id, offset=offset, limit=limit)
+            elif view in ('artifact_detail', 'artifact_preview'):
+                result = artifacts.detail(store, chat_id, object_id, preview=view == 'artifact_preview')
+            elif view == 'token_usage':
                 selected = maintenance_chat(store, chat_id) if chat_id else None
                 result = token_usage.totals(store.db, selected)
             elif view in {'work', 'work_history'}:

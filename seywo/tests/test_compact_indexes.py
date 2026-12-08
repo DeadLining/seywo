@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from seywo.compact_model import SCHEMA, instructions, validate
+from seywo.compact_model import CompactValidationError, SCHEMA, instructions, validate
 from seywo.compact_pipeline import apply_compact
 from seywo.narrative import empty
 from test_compact_pipeline import source, turn
@@ -345,3 +345,11 @@ def test_prompt_distinguishes_returning_to_branch_from_switching_to_mainline():
     assert "continue/mainline" in prompt
     assert "return" not in prompt
     assert len(prompt) < 1800
+
+
+def test_repair_identifies_invalid_target_and_only_materialized_references():
+    semantic = batch([change("new", "邮件调查"), change("update", "税额更新", 12)])
+    with pytest.raises(CompactValidationError) as rejected:
+        validate(semantic, [0], {4, 9})
+    assert rejected.value.details == {"change_index": 1, "operation": "update",
+                                      "target_index": 12, "allowed_targets": [4, 9, 10]}

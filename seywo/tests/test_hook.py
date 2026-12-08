@@ -55,14 +55,17 @@ def message(text, role="user"):
     }
 
 
-def run(monkeypatch, payload):
+def run(monkeypatch, payload, *, expected_output=None):
     spawned = []
     monkeypatch.setattr(hook.subprocess, "Popen", lambda *a, **k: spawned.append(a[0]))
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     assert hook.main() == 0
-    assert out.getvalue() == ""
+    if expected_output is None:
+        assert out.getvalue() == ""
+    else:
+        assert json.loads(out.getvalue()) == expected_output
     return spawned
 
 

@@ -54,7 +54,7 @@ def catalog_for(doc, turns=()):
     return state, catalog, {i['index']: i['id'] for i in catalog}
 
 
-def project_current(doc, selection, identities, *, locks=()):
+def project_current(doc, selection, identities, *, locks=(), focus_items=()):
     by_id = {i['id']: i for i in doc['items'] if not i.get('hidden')}
     overview = doc['overview']
     locked = {lock['field'] for lock in locks if lock.get('entity') == 'overview'}
@@ -79,6 +79,9 @@ def project_current(doc, selection, identities, *, locks=()):
     # Dedup against the goal that will actually be published after locks.
     effective_goals = overview['goal_item_ids'] if 'goal_item_ids' in locked else picked['goal_indexes']
     seen = set(effective_goals)
+    focus = overview['focus']
+    outside_focus = {p['item_id'] for p in doc['placements']
+                     if any(p[key] != focus.get(key) for key in ('phase_id', 'branch_id'))}
     for index in priorities:
         item = selected(index)
         if item is None or item['id'] in seen:
@@ -88,6 +91,10 @@ def project_current(doc, selection, identities, *, locks=()):
         # categorized as an observation; never discard that selected
         # concern merely because its information type is not question.
         key = 'next_step_indexes' if item['type'] in TYPES['next_step_indexes'] else 'question_indexes'
+        # Actions belonging to another line need a current reference. Keep their
+        # historical open state so returning to that line can select them again.
+        if key == 'next_step_indexes' and item['id'] in outside_focus and item['id'] not in focus_items:
+            continue
         if len(picked[key]) < LIMITS[key]:
             picked[key].append(item['id'])
     for key, field in FIELDS.items():

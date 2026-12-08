@@ -264,3 +264,15 @@ def test_priority_dedup_uses_effective_human_locked_goal(model_goal):
     assert result['overview']['goal_item_ids'] == ['goal']
     assert result['overview']['open_question_ids'] == ['question-0']
     assert result['overview']['unresolved'] == ['待查问题0']
+
+
+def test_switching_focus_drops_untouched_actions_from_previous_focus():
+    doc = history()
+    doc['placements'][0]['phase_id'] = 'now-phase'
+    semantic = {'segments': [{'title': '检索验收', 'action': 'branch', 'turn_indexes': [0], 'anchor_index': 2}],
+                'changes': [], 'current': {'goal_index': 1, 'priority_indexes': [2, 0]}}
+    result, _, _ = apply_compact(doc, semantic,
+        [turn('t', '先处理检索验收', '', source(1, 'user', '先处理检索验收'))],
+        [{'index': n, **v} for n, v in enumerate(doc['items'])], 'switch')
+    assert result['overview']['next_step_ids'] == ['next']
+    assert result['items'][0]['status'] == 'open'

@@ -134,7 +134,7 @@ def collect(config, *, force=False, reclaim_blocks=False, retire_dialogue=False)
                 for path, item in pending:
                     if item.get('chat_id') in deleted:
                         path.unlink()
-                for folder in (state / 'maintain', state / 'maintenance'):
+                for folder in (state / 'maintain', state / 'maintenance', state / 'compact-cursors', state / 'hook-events'):
                     if folder.is_symlink():
                         raise ValueError('symlinked chat cache directory')
                     for path in folder.glob('*.json'):

@@ -8,9 +8,9 @@ from .store import encode
 ACTOR = 'seywo-panel:queue'
 
 
-def queue_ids(doc, marks):
+def queue_ids(doc):
     overview = doc['overview']
-    return dict.fromkeys([*overview['next_step_ids'], *overview['open_question_ids'], *marks])
+    return dict.fromkeys([*overview['next_step_ids'], *overview['open_question_ids']])
 
 
 def checkmarks(db, chat_id, revision):
@@ -41,7 +41,7 @@ def toggle_queue(store, *, chat_id, item_id, resolved, base_version, override_re
         doc = narrative._body(chat_id, base_version)
         item = next((i for i in doc['items'] if i['id'] == item_id and not i.get('hidden')), None)
         marks = checkmarks(db, chat_id, override_revision)
-        if item is None or item_id not in queue_ids(doc, marks):
+        if item is None or item_id not in queue_ids(doc):
             raise ValueError('invalid_queue_item')
         if marks.get(item_id, item.get('status') == 'resolved') != resolved:
             # Reuse the narrative's audit log, deletion lifecycle and CAS. No

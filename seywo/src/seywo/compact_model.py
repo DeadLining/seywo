@@ -92,6 +92,9 @@ def schema_for(payload):
     current = schema['properties']['current']['properties']
     current['goal_index']['enum'] = offered + [None]
     current['priority_indexes']['items']['enum'] = offered
+    if files := payload.get("artifact_candidates"):
+        schema["properties"]["artifact_indexes"] = {"type":"array", "items":{"type":"integer", "enum":list(range(len(files)))}, "maxItems":len(files)}
+        schema["required"].append("artifact_indexes")
     return schema
 
 
@@ -103,9 +106,9 @@ part=[序号,总数] 是同轮长文本分片，按已有身份更新，不另�
 segment.action：continue 继续当前工作；new_phase 用户主目标改变；branch 暂时离开主目标开展独立调查（含任何重入或回到支线）；mainline 仅切回主线，不代表支线解决。普通子任务或故障进展不自动构成 branch，用户继续主线不证明此前进入过支线。结构动作独立于事项变化，没有 changes 也要保留切换。
 每个 segment 给 anchor_index，引用 active_items 或本批新事项。branch 指明对应支线事项；new_phase 必须给 anchor_index，引用当前 segment 内 operation=new、attribution=user、type=goal/question/decision/correction/action 的事项（turn_indexes 交集非空），不得引用旧目标或其他片段。无新用户目标不得切阶段；只有证据明确继续旧目标才用 continue。重入历史支线即使没有 changes 也给原事项 anchor。continue/mainline 可为 null。初轮同时提出主线和支线时分别保留主线目标、支线事项，用 branch 的 anchor 区分归属，不把主线目标吞入支线。
 change.title 为6-15字单行短标题，最多40字，不解释或列文件；attribution 为 user/assistant/inference。
-operation=new 创建事项，target_index=null；update/resolve 引用明确的已有事项，resolve 必须 open=false；merge 将 merge_indexes 列出的历史同类事项归并到 target_index。历史更新必须给 target，不猜测无目标操作的归属。
+operation=new 创建目录外事项，target_index=null，不填自己的新编号。update/resolve 必须指定已有 target_index，resolve 必须 open=false。merge 将 merge_indexes 同类事项并入 target_index。
 新事项的 index 从 active_items 最大 index+1 开始（无历史从0），按 new 出现顺序递增；target_index、anchor_index、current 共用该索引，禁止用 changes 数组位置代替。兼容同批引用时只能引用此前已创建的事项，明确给定的合法 target 不得改写。
-current.goal_index 选择当前主目标的事项索引或 null，主目标可为 goal/question/decision/action；priority_indexes 按优先级列最多6个事项索引。只选择身份和次序，分类、去重、已解决过滤由程序完成；不再相关的旧待办留在历史，子功能完成不代表复合目标完成。
+current.goal_index 选当前主目标或 null。priority_indexes 依据最后停点重新选择：下一步写用户能验收的成果，同一交付的实现和检查合为一项，通常一项，独立交付才分列。旧待办仅在仍属当前工作时保留；已交付、历史建议不列。未决阻塞单列。无后续可为空。
 只输出 JSON，不要 Markdown、解释、原文或额外字段。"""
 
 
@@ -242,7 +245,7 @@ def validate(output, turn_indexes, active_indexes):
         raise ValueError("compact_invalid_changes")
     virtual_start = max(active_indexes, default=-1) + 1
     materialized = 0
-    for change in changes:
+    for change_index, change in enumerate(changes):
         if not isinstance(change, dict):
             raise ValueError("compact_invalid_change_fields")
         if set(change) != {
@@ -281,7 +284,10 @@ def validate(output, turn_indexes, active_indexes):
                 target not in active_indexes
                 and not virtual_start <= target < virtual_start + materialized
             ):
-                raise ValueError("compact_target_required")
+                raise CompactValidationError(
+                    "compact_target_required", change_index=change_index, operation=change["operation"],
+                    target_index=target, allowed_targets=sorted(active_indexes) + list(
+                        range(virtual_start, virtual_start + materialized)))
         merges = change["merge_indexes"]
         if not isinstance(merges, list) or len(merges) != len(set(merges)) or any(type(i) is not int for i in merges):
             raise ValueError("compact_invalid_merge_indexes")
