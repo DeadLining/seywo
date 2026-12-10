@@ -146,6 +146,13 @@ def test_disabled_or_uninitialized_project_is_untouched(tmp_path, monkeypatch):
     assert run(monkeypatch, payload) == []
 
 
+def test_session_start_starts_project_watcher_for_later_missed_compacts(tmp_path, monkeypatch):
+    config, _, payload = project(tmp_path, event="SessionStart")
+    spawned = run(monkeypatch, payload)
+    assert any(args[-1] == "--project-watch" for args in spawned)
+    assert any("--chat" in args and "chat-1" in args for args in spawned)
+
+
 def test_injection_events_emit_seywo_resume_context(tmp_path, monkeypatch):
     config, _, payload = project(tmp_path, event="SessionStart")
     payload.pop("transcript_path")

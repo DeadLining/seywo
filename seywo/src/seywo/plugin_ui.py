@@ -86,6 +86,8 @@ def register_panel(server, resolve_config, initialize_bound):
                     'chat_id': None, 'model_calls': 0, 'retryable': True,
                     'error': str(exc)}
         else:
+            from .hook import _spawn_project_watcher
+            _spawn_project_watcher(store.config)
             with store:
                 if chat_id is not None:
                     store.require_human_chat(chat_id)

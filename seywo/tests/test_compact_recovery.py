@@ -36,7 +36,7 @@ def fixture(tmp_path, monkeypatch):
     return load_config(path), transport, source, event
 
 
-def test_stop_recovers_only_40_and_late_delivery_publishes_once(tmp_path, monkeypatch):
+def test_stop_captures_through_40_including_older_dialogue_and_publishes_once(tmp_path, monkeypatch):
     config, transport, source, event = fixture(tmp_path, monkeypatch)
     assert run(monkeypatch, event, expected_output=RECEIVED)
     queued = inbox.pending(config)
@@ -45,7 +45,7 @@ def test_stop_recovers_only_40_and_late_delivery_publishes_once(tmp_path, monkey
     assert not run(monkeypatch, event, expected_output={'systemMessage': UPDATED})
     assert not run(monkeypatch, {**event, 'hook_event_name':'PostCompact'})
     assert not inbox.pending(config) and transport.calls == 1
-    assert [t['user'] for t in transport.payloads[0]['turns']] == ['检查 Hook 是否就绪']
+    assert [t['user'] for t in transport.payloads[0]['turns']] == ['earlier compact work', '检查 Hook 是否就绪']
 
 
 def test_panel_open_without_admitted_chat_recovers_once(tmp_path, monkeypatch):
@@ -56,6 +56,11 @@ def test_panel_open_without_admitted_chat_recovers_once(tmp_path, monkeypatch):
     from test_plugin_context import CHAT, context
 
     config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    # First open after both native windows closed, without another Hook delivery.
+    path = Path(config['_path'])
+    data = json.loads(path.read_text())
+    data['hook_enabled_at'] += 86400
+    path.write_text(json.dumps(data))
     source.write_text(source.read_text().replace('live-chat', CHAT))
     home = tmp_path / 'host'
     home.mkdir()
@@ -75,6 +80,7 @@ def test_panel_open_without_admitted_chat_recovers_once(tmp_path, monkeypatch):
     assert maintain.run_chat(config, CHAT)['version'] == 1
     open_panel()
     assert wakes == [CHAT] and transport.calls == 1
+    assert [t['user'] for t in transport.payloads[0]['turns']] == ['earlier compact work', '检查 Hook 是否就绪']
 
 
 def test_racing_discovery_and_delayed_post_exclude_later_dialogue(tmp_path, monkeypatch):
@@ -92,7 +98,7 @@ def test_racing_discovery_and_delayed_post_exclude_later_dialogue(tmp_path, monk
     assert [r['window_id'] for r in inbox.pending(config)] == ['window-40']
     assert not run(monkeypatch, {**event, 'hook_event_name':'PostCompact'}, expected_output=RECEIVED)
     assert maintain.run_chat(config, 'live-chat')['version'] == 1
-    assert len(transport.payloads[0]['turns']) == 1
+    assert [t['user'] for t in transport.payloads[0]['turns']] == ['earlier compact work', '检查 Hook 是否就绪']
     assert transport.calls == 1
 
 
@@ -125,7 +131,8 @@ def test_rotation_truncation_partial_tail_and_upgrade_epoch(tmp_path, monkeypatc
     os.utime(tmp_path / '.seywo/.init.lock', (epoch, epoch))
     original = source.read_bytes()
     source.write_bytes(original[:-1])
-    assert not discover(config, 'live-chat', source)['queued']
+    assert discover(config, 'live-chat', source)['queued']
+    assert [r['window_id'] for r in inbox.pending(config)] == ['window-39']
     with source.open('ab') as f:
         f.write(b'\n')
     assert [m['window_number'] for m in preview(config, 'live-chat', source)['pending']] == [40]
@@ -135,7 +142,7 @@ def test_rotation_truncation_partial_tail_and_upgrade_epoch(tmp_path, monkeypatc
     assert not discover(config, 'live-chat', source)['queued']
     source.write_bytes(original.splitlines(True)[0] + json.dumps(marker(41, '11:00:00')).encode() + b'\n')
     assert discover(config, 'live-chat', source)['queued']
-    assert {r['window_id'] for r in inbox.pending(config)} == {'window-40','window-41'}
+    assert {r['window_id'] for r in inbox.pending(config)} == {'window-39','window-40','window-41'}
 
 
 def test_precompact_before_window_id_freezes_and_post_is_semantic_noop(tmp_path, monkeypatch):
@@ -196,7 +203,7 @@ def test_activation_survives_reopening_and_reset_on_explicit_enable(tmp_path, mo
 def test_quiet_stop_scans_only_new_bytes_and_diagnostics_are_content_free(tmp_path, monkeypatch):
     from seywo import compact_recovery
     config, transport, source, event = fixture(tmp_path, monkeypatch)
-    source.write_bytes(source.read_bytes().rsplit(b'\n', 2)[0] + b'\n')
+    write_source(tmp_path, native_turn(tmp_path))
     assert not run(monkeypatch, event)
     scanned = []
     scan = compact_recovery._markers
@@ -274,3 +281,77 @@ def test_worker_completion_changed_then_noop_reaches_each_audience_once(tmp_path
         maintain.run_chat(config, 'live-chat')
         run(monkeypatch, prompt)
     assert transport.calls == 1
+
+
+def test_first_open_after_many_compacts_recovers_prefix_then_only_new_turns(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover, preview
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [native_turn(tmp_path)[0]]
+    for i in range(8):
+        rows.extend([{'type': 'turn_context', 'payload': {'turn_id': f't{i}'}},
+                     message(f'question {i}'), message(f'answer {i}', 'assistant'),
+                     marker(i, '09:00:00')])
+    rows.extend([{'type': 'turn_context', 'payload': {'turn_id': 'next'}},
+                 message('next question'), message('next answer', 'assistant')])
+    write_source(tmp_path, rows)
+    assert [w['window_number'] for w in preview(config, 'live-chat', source)['pending']] == [7]
+    assert discover(config, 'live-chat', source)['queued']
+    assert [r['window_id'] for r in inbox.pending(config)] == ['window-7']
+    assert maintain.run_chat(config, 'live-chat')['state'] == 'done'
+    assert [t['user'] for p in transport.payloads for t in p['turns']] == [f'question {i}' for i in range(8)]
+    assert not discover(config, 'live-chat', source)['queued']
+    previous_calls = len(transport.payloads)
+    with source.open('a') as handle:
+        handle.write(json.dumps(marker(8, '11:00:00')) + '\n')
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['state'] == 'done'
+    assert [t['user'] for p in transport.payloads[previous_calls:] for t in p['turns']] == ['next question']
+
+
+def test_prompt_recovers_missed_hooks_during_live_append(tmp_path, monkeypatch):
+    from seywo import archive, hook
+    config, transport, source, event = fixture(tmp_path, monkeypatch)
+    # Append once while the archive is being written, before either stability check.
+    atomic = archive._atomic
+    def append_once(path, data):
+        atomic(path, data)
+        if path.suffix == '.z':
+            monkeypatch.setattr(archive, '_atomic', atomic)
+            with source.open('a') as f:
+                f.write(json.dumps(marker(41, '11:00:00')) + '\n')
+    monkeypatch.setattr(archive, '_atomic', append_once)
+    monkeypatch.setattr(hook, 'resume_context', lambda *_: None)
+    notice = RECEIVED['systemMessage']
+    for name, window in [('UserPromptSubmit', 'window-40'), ('SessionStart', 'window-41')]:
+        monkeypatch.setattr(hook, '_spawn_deletion', lambda *_a, **_kw: None)
+        assert run(monkeypatch, {**event, 'hook_event_name': name}, expected_output={
+            **RECEIVED, 'hookSpecificOutput': {'hookEventName': name, 'additionalContext': notice}})
+        assert [r['window_id'] for r in inbox.pending(config)] == [window]
+        assert maintain.run_chat(config, 'live-chat')['state'] == 'done'
+        # Consume completion independent of the next recovery event.
+        from seywo import maintenance_status
+        with maintenance_status.completion_delivery(config, 'live-chat', agent=True):
+            pass
+    assert transport.calls == 1
+
+
+def test_prefix_rewrite_plus_append_is_rejected(tmp_path, monkeypatch):
+    import pytest
+    from seywo import archive
+    from seywo.compact_recovery import discover
+    config, _, source, _ = fixture(tmp_path, monkeypatch)
+    atomic = archive._atomic
+    def rewrite(path, data):
+        atomic(path, data)
+        if path.suffix == '.z':
+            monkeypatch.setattr(archive, '_atomic', atomic)
+            with source.open('r+b') as stream:
+                text = stream.read()
+                stream.seek(text.index(b'earlier compact work'))
+                stream.write(b'X')
+                stream.seek(0, 2)
+                stream.write(b'{}\n')
+    monkeypatch.setattr(archive, '_atomic', rewrite)
+    with pytest.raises(ValueError, match='compact_transcript_changed'):
+        discover(config, 'live-chat', source)
+    assert not inbox.pending(config)

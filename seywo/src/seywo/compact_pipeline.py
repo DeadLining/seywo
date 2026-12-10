@@ -688,18 +688,6 @@ def _import_owned(store, config, chat_id, claimed):
         inbox.finish(config, claimed, state="failed",
                      error=str(exc)[:120] or "source_import_failed")
         return False
-    # The capture retains native coordinates for verification and future append
-    # matching. Start semantic processing after the last pre-activation window
-    # only for a new stream with no previously committed chat progress.
-    if floor := claimed.get('activation_floor'):
-        row = store.db.execute(
-            "SELECT ordinal,record_no FROM current_sources WHERE chat_id=? AND ordinal=0 "
-            "AND snapshot_id=? AND byte_end=? AND raw_sha256=? AND kind='compacted'",
-            (chat_id, imported['snapshot_id'], *floor)).fetchone()
-        if row:
-            with store.db:
-                store.db.execute('INSERT OR IGNORE INTO delta_progress VALUES(?,?,0,0)',
-                                 (chat_id, encode(list(row))))
     end = store.db.execute(
         "SELECT ordinal,record_no FROM current_sources WHERE chat_id=? ORDER BY ordinal DESC,record_no DESC LIMIT 1",
         (chat_id,)).fetchone()

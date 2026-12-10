@@ -239,7 +239,9 @@ def _capture(source, target, *, dialogue=False, admit=None, boundary=None):
         with open_source(source) as incoming:
             before = os.fstat(incoming.fileno())
             from .archive_chunks import chunks as content_chunks
-            parts = content_chunks(_parts(incoming, dialogue=dialogue, admit=admit, boundary=boundary))
+            from .transcript_slice import TranscriptSlice
+            reader = TranscriptSlice(incoming, boundary[0]) if boundary else incoming
+            parts = content_chunks(_parts(reader, dialogue=dialogue, admit=admit, boundary=boundary))
             for data in parts:
                 if len(chunks) == MAX_CHUNKS:
                     raise ValueError("source_archive_capacity")
@@ -256,7 +258,9 @@ def _capture(source, target, *, dialogue=False, admit=None, boundary=None):
                     created.append(block)
                 chunks.append(identity)
             after = os.fstat(incoming.fileno())
-            if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+            if boundary:
+                reader.verify(source, before)
+            elif (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
                 raise ValueError("changing archive source")
         manifest = {"seywo_archive": 1, "bytes": size, "sha256": digest.hexdigest(), "chunks": chunks}
         if dialogue or is_dialogue(source):

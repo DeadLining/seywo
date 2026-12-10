@@ -116,6 +116,35 @@ def spawn(config: Path, chat_id: str) -> bool:
         return False  # the durable record stays pending; explicit retry can resume it
 
 
+def _spawn_watcher(config, chat_id, transcript):
+    if not transcript or not Path(transcript).is_file():
+        return
+    stop = Path(config['_path']).parent / 'watchers' / f'{chat_id}.stop'
+    stop.unlink(missing_ok=True)
+    try:
+        _spawn_runtime('seywo.watcher', config, '--chat', chat_id, '--transcript', transcript)
+    except OSError:
+        diagnostic(config, chat_id, 'Watcher', 'start_failed')
+
+
+def _spawn_project_watcher(config):
+    stop = Path(config['_path']).parent / 'watchers' / 'project.stop'
+    stop.unlink(missing_ok=True)
+    try:
+        _spawn_runtime('seywo.watcher', config, '--project-watch')
+    except OSError:
+        pass
+
+
+def _stop_watcher(config, chat_id):
+    folder = Path(config['_path']).parent / 'watchers'
+    try:
+        folder.mkdir(exist_ok=True)
+        (folder / f'{chat_id}.stop').touch()
+    except OSError:
+        pass
+
+
 def _spawn_deletion(config, *, settle=False):
     from .chat_deletion import available, catalog_home
     try:
@@ -178,6 +207,8 @@ def recover_current(config, chat_id, transcript, event):
     from .compact_recovery import discover
     from .locking import lifecycle, file_lock
     try:
+        if transcript and event == 'PanelOpen':
+            _spawn_watcher(config, chat_id, transcript)
         with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
             # Capture a final answer only for a previously deferred native turn.
             # A new recovered marker must not trigger a second unbounded capture.
@@ -210,11 +241,21 @@ def recover_current(config, chat_id, transcript, event):
             _emit_notice(config, chat_id)
 
 
+def _entry_trace(event, stage, session_id=None):
+    # Until project ownership is established, only the host may collect this.
+    # Never include stdin, cwd, transcript paths or arbitrary exception strings.
+    trace = {'seywo_hook': event, 'stage': stage}
+    if isinstance(session_id, str) and CHAT.fullmatch(session_id):
+        trace['session_id'] = session_id
+    print(json.dumps(trace), file=sys.stderr, flush=True)
+
+
 def main() -> int:
     try:
         raw = sys.stdin.read(262144)
         payload = json.loads(raw) if raw.strip() else {}
     except (ValueError, UnicodeError):
+        _entry_trace(None, "invalid_payload")
         return 0
     if not isinstance(payload, dict):
         return 0
@@ -222,10 +263,14 @@ def main() -> int:
     if event not in EVENTS:
         return 0
     chat_id = payload.get("session_id") or ""
+    if event in BOUNDARY_EVENTS:
+        _entry_trace(event, "entry", chat_id)
     if not isinstance(chat_id, str) or not CHAT.fullmatch(chat_id):
+        _entry_trace(event, "invalid_session_id")
         return 0
     transcript = payload.get("transcript_path") or ""
     if transcript and not isinstance(transcript, str):
+        _entry_trace(event, "invalid_transcript", chat_id)
         return 0
     nonhuman = False
     if transcript:
@@ -237,19 +282,25 @@ def main() -> int:
         config_path = find_config(payload.get("cwd") or os.getcwd(), chat_id=chat_id,
                                   report_unverified=event in BOUNDARY_EVENTS)
     except UnverifiedWorkingDirectory:
+        _entry_trace(event, 'unverified_cwd', chat_id)
         print(json.dumps({'systemMessage': 'Seywo：原工作目录已不存在，无法确认本次压缩的项目归属；未写入项目记忆。'}, ensure_ascii=False))
         return 0
     if config_path is None:
+        if event in BOUNDARY_EVENTS:
+            _entry_trace(event, 'no_project_config', chat_id)
         return 0
     try:
         config = load_config(config_path)
     except (OSError, ValueError):
+        _entry_trace(event, 'config_invalid', chat_id)
         maintenance_status.safe_record(config_path, chat_id, 'blocked', error_code='config_invalid')
         _emit_notice(config_path, chat_id)
         return 0
     if (config_path.parent / "disabled").exists() or (config.get("hook") or {}).get(
         "enabled"
     ) is not True:
+        if event in BOUNDARY_EVENTS:
+            _entry_trace(event, 'hook_disabled', chat_id)
         return 0
     diagnostic(config, chat_id, event, 'received')
     if nonhuman:
@@ -257,8 +308,15 @@ def main() -> int:
         return 0
     if event in {'SessionStart', 'SessionEnd'}:
         _spawn_deletion(config_path, settle=event == 'SessionEnd')
+    if event in INJECTION_EVENTS:
+        # Keep a project-wide observer alive for long-lived chats. The host may
+        # omit a later compact Hook, while the transcript remains observable.
+        _spawn_project_watcher(config)
     if event == 'SessionEnd':
+        _stop_watcher(config, chat_id)
         return 0
+    if event == 'SessionStart' and transcript:
+        _spawn_watcher(config, chat_id, transcript)
     if event == 'Stop':
         if recover_current(config, chat_id, transcript, event):
             _emit_receipt(config, chat_id, event)
@@ -311,6 +369,8 @@ def main() -> int:
         else:
             _emit_notice(config, chat_id, fallback=fallback)
         return 0
+    if transcript and Path(transcript).is_file():
+        recover_current(config, chat_id, transcript, event)
     context = resume_context(config_path, chat_id)
     _emit_receipt(config, chat_id, event, context=context)
     return 0

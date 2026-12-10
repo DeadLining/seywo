@@ -13,6 +13,7 @@ from .project_scope import SourceOwnerMismatch
 from .dialogue_capture import _CHUNK, _OversizedRecord
 from .locking import file_lock, lifecycle
 from .store import Store
+from .transcript_slice import TranscriptSlice
 
 # Fast path for ordinary Codex envelopes. An unfamiliar key order takes the
 # JSON parser path. Only top-level types count, never markers inside history.
@@ -48,6 +49,21 @@ def _markers(handle):
             marker = dict(window_id=window, window_number=payload.get('window_number'),
                           timestamp=stamp.isoformat(), time=stamp.timestamp(), end=end, sha=sha)
         yield end, marker
+
+
+def _boundaries(handle, epoch):
+    # Every capture is a prefix. A single capture covers all the compacts that
+    # predate activation, including when no newer PostCompact has arrived yet.
+    historical = None
+    for end, marker in _markers(handle):
+        if marker and marker['time'] < epoch:
+            historical = marker
+            marker = None
+        elif marker:
+            historical = None
+        yield end, marker
+    if historical:
+        yield end, historical
 
 
 def _guard(handle, offset):
@@ -124,23 +140,19 @@ def _scan(config, chat, source, *, save):
         stat = os.fstat(handle.fileno())
         identity = [str(source.resolve()), stat.st_dev, stat.st_ino]
         offset = previous.get('offset', 0)
-        floor = previous.get('floor')
+        legacy_skipped_history = previous.get('floor') and not seen
         # A rewrite of the same-length file can retain its final bytes.
         rewritten = stat.st_size == offset and stat.st_mtime_ns != previous.get('mtime')
-        if (rewritten or previous.get('file') != identity or offset > stat.st_size
+        if (legacy_skipped_history or rewritten or previous.get('file') != identity or offset > stat.st_size
                 or previous.get('guard') != _guard(handle, offset)):
             offset = len(first)
-            floor = None
         elif previous.get('latest'):
             result['has_marker'] = True
         handle.seek(offset)
-        for end, marker in _markers(handle):
+        scanned = TranscriptSlice(handle, stat.st_size)
+        for end, marker in _boundaries(scanned, epoch):
             if marker:
                 result['has_marker'] = True
-            if marker and marker['time'] < epoch:
-                floor = [marker['end'], marker['sha']]
-            if marker and marker['time'] >= epoch:
-                marker['floor'] = floor
                 window = marker['window_id']
                 if window not in seen:
                     existing = inbox.window_receipt(config, chat, window)
@@ -163,13 +175,9 @@ def _scan(config, chat, source, *, save):
                     seen.add(window)
             offset = end
         state = dict(file=identity, offset=offset, mtime=stat.st_mtime_ns, guard=_guard(handle, offset),
-                     windows=sorted(seen), undelivered=counts, floor=floor, latest=result['has_marker'])
+                     windows=sorted(seen), undelivered=counts, latest=result['has_marker'])
         if save and previous != state:
-            # A rotation during scanning must be read from the new file on retry.
-            now = source.stat()
-            if (now.st_ino, now.st_dev, now.st_size, now.st_mtime_ns) != (
-                    stat.st_ino, stat.st_dev, stat.st_size, stat.st_mtime_ns):
-                raise ValueError('compact_transcript_changed')
+            scanned.verify(source, stat)
             path.parent.mkdir(exist_ok=True)
             inbox._write_atomic(path, state)
     return result

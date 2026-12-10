@@ -138,8 +138,6 @@ def _record(config, chat_id: str, event: str, transcript: str, marker=None) -> d
             boundary["snapshot_error"] = "snapshot_unavailable"
         if marker:
             boundary['window_id'] = marker['window_id']
-            if marker.get('floor'):
-                boundary['activation_floor'] = marker['floor']
         else:
             key = digest(json.dumps(boundary, ensure_ascii=False, sort_keys=True))[:32]
         path = folder / f"{key}.json"
