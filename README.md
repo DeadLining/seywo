@@ -32,8 +32,10 @@ Seywo 插件自带本地内核、MCP、面板和 Compact Hook，默认复用用�
 ## 开发和验证
 
 ```bash
-python3 -m pytest -q -c seywo/pyproject.toml seywo/tests
+python3 scripts/test-seywo.py
 python3 -m compileall -q seywo/src
 npm test --prefix tools/seywo-ui
 npm run build --prefix tools/seywo-ui
 ```
+
+Python 测试入口使用 `uv` 创建隔离环境，仅用于开发和 CI；插件运行本身仍不依赖 `uv`。传入测试参数时，路径相对 `seywo/`，例如 `python3 scripts/test-seywo.py tests/test_watcher.py`。

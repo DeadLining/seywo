@@ -41,7 +41,7 @@ Worker 在临时空目录、只读沙箱中运行，关闭 Hook、插件、MCP�
 
 app-server 没有与 Responses 完全等价的输出 Token 硬上限；Seywo 使用紧凑 Schema、领域校验、超时、单条消息/累计字节上限。当前机器两次真实连通测试使用 `crs / gpt-6.1-sol / low`，输入均为 **5,728 token**，输出分别 **15 / 29 token**，耗时 **4.832 / 9.181 秒**。这是该提供方和宿主版本下的探测成本，不能等同于实际 compact 或账号模式结果。本地假提供方另行验证请求中没有全局技能目录且不持久化 Thread；字符数不等同于模型 Token 数。
 
-验证命令：`pytest -q seywo/tests`、`node --test seywo/ui/panel.test.mjs`。安装 Codex 的主机可额外运行 `python3 scripts/verify-seywo-app-server.py`，检查真实宿主协议与本地假提供方的隔离契约，不消耗真实模型额度。浏览器 OAuth 全流程与原生 Windows/macOS/Linux 发布验收需分别记录。
+验证命令：macOS/Linux 为 `python3 scripts/test-seywo.py`，Windows 为 `python scripts/test-seywo.py`、`node --test seywo/ui/panel.test.mjs`。安装 Codex 的主机可额外运行 `python3 scripts/verify-seywo-app-server.py`，检查真实宿主协议与本地假提供方的隔离契约，不消耗真实模型额度。浏览器 OAuth 全流程与原生 Windows/macOS/Linux 发布验收需分别记录。
 
 ## 面板、检索和存储
 

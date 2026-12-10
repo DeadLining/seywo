@@ -53,8 +53,10 @@ Seywo 是独立的新存储和新索引，不兼容或融合 SessionGraph 旧数
 npm ci --prefix tools/seywo-ui
 npm test --prefix tools/seywo-ui
 npm run build --prefix tools/seywo-ui
-python3 -m pytest -q -c seywo/pyproject.toml seywo/tests
+python3 scripts/test-seywo.py
 python3 -m compileall -q seywo/src
 ```
+
+`scripts/test-seywo.py` 使用 `uv` 创建与 CI 相同的锁定测试环境；这只影响开发验证，插件运行本身仍不依赖 `uv`。定向测试路径相对 `seywo/`，例如 `python3 scripts/test-seywo.py tests/test_watcher.py`。
 
 发布包由 `scripts/package-seywo-plugin.py` 生成。同一个市场包通过 POSIX/Windows 入口自动查找 Codex 已准备的工作区 Python，无需 `uv`，不下载解释器；MCP SDK 首次联网安装到 Seywo 私有缓存，Hook/后台维护仅依赖标准库；Node/npm 只用于开发和构建 UI。完整安装、Hook 信任、模型、存储和验收边界见 [`docs/PLUGIN.md`](docs/PLUGIN.md) 与 [`docs/seywo-mcp.md`](docs/seywo-mcp.md)。

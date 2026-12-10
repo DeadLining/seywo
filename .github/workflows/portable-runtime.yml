@@ -24,7 +24,13 @@ jobs:
         with:
           node-version: '22'
       - name: Native suite, fixture host startup and offline worker smoke
-        run: uv run --no-config --no-project --python 3.12 --with-requirements seywo/runtime/requirements.lock --with pytest python -m pytest seywo/tests -q
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python scripts/test-seywo.py
+          else
+            python3 scripts/test-seywo.py
+          fi
       - name: Install UI development dependencies
         run: npm ci --prefix tools/seywo-ui
       - name: UI contracts

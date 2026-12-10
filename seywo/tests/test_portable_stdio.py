@@ -15,10 +15,22 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _require_locked_mcp():
+    """Exercise relocated startup only in the environment the lock describes."""
+    import importlib.metadata
+    from packaging.requirements import Requirement
+    lock = (ROOT / 'runtime/requirements.in').read_text(encoding='utf-8').splitlines()
+    requirement = Requirement(next(line for line in lock if line and not line.startswith('#')))
+    version = importlib.metadata.version('mcp')
+    if not requirement.specifier.contains(version, prereleases=True):
+        raise RuntimeError(f'requires {requirement}; test environment has mcp=={version}; '
+                         'run python3 scripts/test-seywo.py (Windows: python scripts/test-seywo.py)')
+
+
 def test_host_entry_serves_relocated_project_and_offline_hook(tmp_path):
+    _require_locked_mcp()
     import importlib.util
     import platform
-    import mcp
     runtime = tmp_path / 'fixture host runtime'
     (runtime / 'dependencies').mkdir(parents=True)
     (runtime / 'dependencies/python').symlink_to(sys.base_prefix, target_is_directory=True)
