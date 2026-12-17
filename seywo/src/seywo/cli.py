@@ -36,10 +36,9 @@ def _compact(args):
                            for i in inbox.failed(config, "")],
                 "model_calls": 0}
     if args.compact_command == "retry":
-        items = inbox.failed(config, args.chat)
-        for item in items:
-            inbox.retry(config, item)
-        return {"chat_id": args.chat, "retried": len(items), "model_calls": 0}
+        from .maintenance_control import retry
+        result = retry(config, args.chat)
+        return {"chat_id": args.chat, "retried": 0, **result}
     return maintain.run_chat(config, args.chat)
 
 

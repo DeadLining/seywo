@@ -23,13 +23,14 @@ def retry(config, chat_id):
                     'source_missing' if isinstance(exc, OSError) else maintenance_status.safe_code(str(exc)))
                 maintenance_status.safe_record(config, chat_id, 'failed', error_code=code, retry_capture=True)
                 return {'accepted': False, 'maintenance': maintenance_status.read(config, chat_id), 'model_calls': 0}
-        for item in inbox.failed(config, chat_id):
+        failed = inbox.failed(config, chat_id)
+        for item in failed:
             inbox.retry(config, item)
         saved = maintenance_status.safe_record(config, chat_id, 'queued')
         if not saved:
-            return {'accepted': False, 'maintenance': {**current, 'state': 'failed',
+            return {'accepted': False, 'retried': len(failed), 'maintenance': {**current, 'state': 'failed',
                     'title': '无法开始重试', 'message': maintenance_status.REASONS['status_unavailable']},
                     'model_calls': 0}
         accepted = spawn(Path(config['_path']), chat_id)
-        return {'accepted': bool(accepted), 'maintenance': maintenance_status.read(config, chat_id),
+        return {'accepted': bool(accepted), 'retried': len(failed), 'maintenance': maintenance_status.read(config, chat_id),
                 'model_calls': 0}

@@ -104,8 +104,8 @@ part=[序号,总数] 是同轮长文本分片，按已有身份更新，不另�
 同一事项的追问、修复、复测和进展只交一个最终净状态，不新建重复事项。按独立生命周期划分事项：主目标与能独立解决的阻塞、验收项分别保留身份，未决阻塞不能藏入目标标题；范围、优先次序等修饰凝练入原标题，不另建同义事项。current 的关注引用具体未决事项，不以主目标替代。首次提到但已完成的事项用 new、open=false；不要为同批进展反复生成 new/update/resolve。
 工具记录已排除，不猜测工具事实；助手声称的结果标为 assistant，不代表已验证。
 segment.action：continue 继续当前工作；new_phase 用户主目标改变；branch 暂时离开主目标开展独立调查（含任何重入或回到支线）；mainline 仅切回主线，不代表支线解决。普通子任务或故障进展不自动构成 branch，用户继续主线不证明此前进入过支线。结构动作独立于事项变化，没有 changes 也要保留切换。
-每个 segment 给 anchor_index，引用 active_items 或本批新事项。branch 指明对应支线事项；new_phase 必须给 anchor_index，引用当前 segment 内 operation=new、attribution=user、type=goal/question/decision/correction/action 的事项（turn_indexes 交集非空），不得引用旧目标或其他片段。无新用户目标不得切阶段；只有证据明确继续旧目标才用 continue。重入历史支线即使没有 changes 也给原事项 anchor。continue/mainline 可为 null。初轮同时提出主线和支线时分别保留主线目标、支线事项，用 branch 的 anchor 区分归属，不把主线目标吞入支线。
-change.title 为6-15字单行短标题，最多40字，不解释或列文件；attribution 为 user/assistant/inference。
+每个 segment 给 anchor_index，引用 active_items 或本批新事项。branch 指明对应支线事项；new_phase 必须给 anchor_index，引用当前 segment 内 operation=new、attribution=user、type=goal/question/decision/correction/action 的事项（turn_indexes 交集非空），不得引用旧目标或其他片段。无新用户目标不得切阶段；只有证据明确继续旧目标才用 continue。重入历史支线即使没有 changes 也给原事项 anchor。continue/mainline 可为 null。初轮同时提出主线和支线时分别保留主线目标、支线事项，用 branch 的 anchor 区分归属，不把主线目标吞入支线。branch 锚点须在当前 phase，优先选 in_focus 事项；跨 phase 不可用。
+change.title 为6-15字单行短标题，最多40字，不解释或列文件；attribution 按 turn_roles 选角色，inference 无角色要求。
 operation=new 创建目录外事项，target_index=null，不填自己的新编号。update/resolve 必须指定已有 target_index，resolve 必须 open=false。merge 将 merge_indexes 同类事项并入 target_index。
 新事项的 index 从 active_items 最大 index+1 开始（无历史从0），按 new 出现顺序递增；target_index、anchor_index、current 共用该索引，禁止用 changes 数组位置代替。兼容同批引用时只能引用此前已创建的事项，明确给定的合法 target 不得改写。
 current.goal_index 选当前主目标或 null。priority_indexes 依据最后停点重新选择：下一步写用户能验收的成果，同一交付的实现和检查合为一项，通常一项，独立交付才分列。旧待办仅在仍属当前工作时保留；已交付、历史建议不列。未决阻塞单列。无后续可为空。
@@ -183,16 +183,30 @@ def request_payload(turns, state, active_items):
     if (len(safe_turns) > MAX_TURNS
             or sum(len(t["user"]) + len(t["assistant"]) for t in safe_turns) > MAX_INPUT_CHARS):
         raise ValueError("compact_input_requires_scheduling")
+    turn_roles = []
+    for turn in turns:
+        sources = turn.get("sources") or []
+        roles = sorted({source.get("role") for source in sources if source.get("role") in {"user", "assistant"}})
+        if not roles:
+            roles = [role for role, text in (("user", turn.get("user")), ("assistant", turn.get("assistant"))) if text]
+        turn_roles.append({"index": turn["index"], "roles": roles})
     payload = {
         "policy": POLICY,
         "turns": safe_turns,
+        "turn_roles": turn_roles,
         "state": {
             "focus": _clip(state.get("focus"), 80),
             "goals": [_clip(v, 80) for v in state.get("goals", [])[:2]],
             "open": [_clip(v, 80) for v in state.get("open", [])[:4]],
         },
         "active_items": [
-            {"index": row["index"], "title": _clip(row["title"], MAX_TITLE), "type": row["type"], "status": row.get("status", "open")}
+            {key: value for key, value in {
+                "index": row["index"], "title": _clip(row["title"], MAX_TITLE),
+                "type": row["type"], "status": row.get("status", "open"),
+                "phase": _clip(row.get("phase"), MAX_TITLE) if row.get("phase") else None,
+                "branch": _clip(row.get("branch"), MAX_TITLE) if row.get("branch") else None,
+                "in_focus": row.get("in_focus")
+            }.items() if value is not None}
             for row in active_items[:12]
         ],
     }
@@ -245,6 +259,11 @@ def validate(output, turn_indexes, active_indexes):
         raise ValueError("compact_invalid_changes")
     virtual_start = max(active_indexes, default=-1) + 1
     materialized = 0
+    # Providers occasionally spell an update of a same-batch item as
+    # ``new`` with a target. Once canonicalized to ``update``, its provisional
+    # virtual index must resolve to the target anywhere the same response
+    # references it, including segment anchors and current focus.
+    virtual_aliases = {}
     for change_index, change in enumerate(changes):
         if not isinstance(change, dict):
             raise ValueError("compact_invalid_change_fields")
@@ -265,11 +284,16 @@ def validate(output, turn_indexes, active_indexes):
         if any(type(i) is not int or i not in allowed for i in indexes):
             raise ValueError("compact_unknown_change_turn")
         target = change["target_index"]
+        if type(target) is int:
+            target = virtual_aliases.get(target, target)
+            change["target_index"] = target
+        provisional_index = virtual_start + materialized
         # Some providers express “update the item just created” as
         # new+target. Canonicalize that equivalent form before validating the
         # target; it prevents duplicate nodes without accepting an unbound
         # historical update.
         if change["operation"] == "new" and target is not None:
+            virtual_aliases[provisional_index] = target
             change["operation"] = "update"
         if change["operation"] == "resolve" and change["open"]:
             raise ValueError("compact_resolve_must_close")
@@ -303,12 +327,21 @@ def validate(output, turn_indexes, active_indexes):
     offered = set(active_indexes) | set(range(virtual_start, virtual_start + materialized))
     for segment in segments:
         anchor = segment["anchor_index"]
+        if type(anchor) is int:
+            anchor = virtual_aliases.get(anchor, anchor)
+            segment["anchor_index"] = anchor
         if anchor is not None and (type(anchor) is not int or anchor not in offered):
             raise ValueError("compact_invalid_anchor_index")
-    validate_phase_anchors(output, active_indexes)
     current = output['current']
     if not isinstance(current, dict) or set(current) != {'goal_index', 'priority_indexes'}:
         raise ValueError('compact_invalid_current_fields')
+    for field in ('goal_index', 'priority_indexes'):
+        if field == 'priority_indexes' and not isinstance(current[field], list):
+            continue
+        values = current[field] if field == 'priority_indexes' else [current[field]]
+        normalized = [virtual_aliases.get(value, value) if type(value) is int else value for value in values]
+        current[field] = normalized if field == 'priority_indexes' else normalized[0]
+    validate_phase_anchors(output, active_indexes)
     goal, refs = current['goal_index'], current['priority_indexes']
     if (goal is not None and (type(goal) is not int or goal not in offered)
             or not isinstance(refs, list) or len(refs) > 6

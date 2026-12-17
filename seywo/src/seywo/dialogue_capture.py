@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from typing import NamedTuple
 
 from .projection import BINARY, assistant_body_hash, compact_body_hash, message_channel
 
@@ -190,6 +191,13 @@ def _retain(record):
     return row or {"type": "unparsed"}
 
 
+class TurnEnd(NamedTuple):
+    end: int
+    sha: str
+    turn_id: str
+    anchor: tuple[int, str]
+
+
 def records(handle, *, check=None, boundary=None):
     """Yield one small JSON row per source line, with original byte provenance."""
     offset = 0
@@ -211,8 +219,16 @@ def records(handle, *, check=None, boundary=None):
             raise ValueError("source_record_too_large: retained dialogue record")
         yield encoded
         offset += size
+        if isinstance(boundary, TurnEnd) and offset - size < boundary.anchor[0] <= offset:
+            if (offset, sha) != boundary.anchor:
+                raise ValueError('compact_boundary_changed')
         if boundary and offset >= boundary[0]:
-            if (offset, sha) != boundary or row.get("type") != "compacted" or not complete:
+            valid = row.get('type') == 'compacted'
+            if isinstance(boundary, TurnEnd):
+                payload = row.get('payload', {})
+                valid = (row.get('type') == 'event_msg' and payload.get('turn_id') == boundary.turn_id
+                         and payload.get('type') in {'task_complete', 'turn_aborted'})
+            if (offset, sha) != boundary[:2] or not valid or not complete:
                 raise ValueError("compact_boundary_changed")
             return
     if boundary:

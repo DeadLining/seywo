@@ -1,4 +1,4 @@
-"""Select a committed prefix of native dialogue, separate from source ingestion.
+"""Select an atomic compact batch, separate from source ingestion.
 
 The physical cursor is advanced only past closed turns. Lifecycle metadata never
 enters semantic text. A new visible body in a previously seen turn may still
@@ -67,12 +67,10 @@ def closed_rows(store, chat_id, cursor):
             groups[key] = []
             order.append(key)
         groups[key].append(row)
-    blocked = None
     for position, key in enumerate(order):
         group = groups[key]
         if any(r['reason'] == 'unterminated_record' for r in group):
-            blocked = min((r['ordinal'], r['record_no']) for r in group)
-            break
+            return [], True
         visible = [r for r in group if model_eligible(r) and r.get('channel') in (None, 'final')]
         if not visible:
             continue
@@ -84,8 +82,8 @@ def closed_rows(store, chat_id, cursor):
         closed = final or unmarked_answer or bool(events & {'task_complete', 'turn_aborted'})
         # A subsequent native turn also seals an interrupted prior request.
         if not closed and position == len(order) - 1:
-            blocked = min((r['ordinal'], r['record_no']) for r in group)
-            break
-    if blocked is None:
-        return rows, False
-    return [r for r in rows if (r['ordinal'], r['record_no']) < blocked], True
+            # The imported snapshot already stages the entire delta. Publishing
+            # even a closed prefix would advance the cursor and split one
+            # compact into two revisions when Stop supplies the final answer.
+            return [], True
+    return rows, False

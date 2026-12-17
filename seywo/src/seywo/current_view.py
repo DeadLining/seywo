@@ -37,9 +37,18 @@ def catalog_for(doc, turns=()):
                                key=rank, reverse=True)[:12 - len(reserved)]
     # Stable chronological indexes within the selected, relevant working set.
     selected = [i for _, i in sorted(chosen)]
-    catalog = [{'index': n, 'id': i['id'], 'title': i.get('title', ''),
-                'type': i['type'], 'status': i.get('status', 'open')}
-               for n, i in enumerate(selected)]
+    catalog = []
+    for n, item in enumerate(selected):
+        location = locations.get(item['id'], {})
+        item_phase = next((p.get('title', '') for p in doc.get('phases', [])
+                           if p.get('id') == location.get('phase_id')), '')
+        item_branch = next((b.get('title', '') for b in doc.get('branches', [])
+                            if b.get('id') == location.get('branch_id')), '')
+        catalog.append({'index': n, 'id': item['id'], 'title': item.get('title', ''),
+                        'type': item['type'], 'status': item.get('status', 'open'),
+                        'phase': item_phase, 'branch': item_branch or None,
+                        'in_focus': location.get('phase_id') == focus.get('phase_id')
+                        and location.get('branch_id') == focus.get('branch_id')})
     by_id = {i['id']: i for i in visible}
     def titles(key, limit):
         ids = [canonical_item(doc, identity) for identity in overview.get(key, [])]

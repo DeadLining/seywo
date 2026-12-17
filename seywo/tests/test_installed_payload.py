@@ -1,5 +1,7 @@
 """Installed acceptance must detect stale payloads even at the same version."""
 import importlib.util
+import json
+import os
 from pathlib import Path
 import shutil
 
@@ -55,3 +57,36 @@ def test_missing_installed_file_is_rejected(tmp_path, monkeypatch):
     (installed / 'ui/panel.html').unlink()
     with pytest.raises(AssertionError, match='installed_payload_mismatch'):
         verifier(monkeypatch).verify_installed_payload(repository, installed)
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX directory links')
+def test_mira_requires_single_owner_and_detects_native_update(tmp_path, monkeypatch):
+    repository, installed = payload(tmp_path)
+    check = verifier(monkeypatch).verify_mira_binding
+    manifest = tmp_path / 'plugins/installed.json'
+    manifest.parent.mkdir()
+    alias = tmp_path / 'mira'
+    entry = {'name': 'seywo', 'id': 'seywo@seywo-local', 'enabled': True,
+             'path': str(alias), 'agents': ['claude']}
+    manifest.write_text(json.dumps({'plugins': [entry]}))
+    shutil.copytree(installed, alias)
+    with pytest.raises(ValueError, match='separate'):
+        check(manifest, installed)
+    alias.rename(tmp_path / 'backup')
+    alias.symlink_to(installed, target_is_directory=True)
+    (installed / 'bin/seywo-host').touch()
+    mcp = tmp_path / 'mcp.json'
+    server = {'plugin': entry['id'], 'name': 'seywo', 'command': str(alias / 'bin/seywo-host'),
+              'args': ['--mcp'], 'agents': ['claude']}
+    mcp.write_text(json.dumps({'servers': [{**server, 'agents': ['codex']}]}))
+    with pytest.raises(ValueError, match='stale Mira MCP'):
+        check(manifest, installed)
+    mcp.write_text(json.dumps({'servers': [server]}))
+    assert check(manifest, installed) == str(installed)
+    upgraded = tmp_path / 'upgraded'
+    shutil.copytree(repository / 'seywo', upgraded)
+    with pytest.raises(ValueError, match='separate'):
+        check(manifest, upgraded)
+    manifest.write_text(json.dumps({'plugins': [{**entry, 'agents': ['codex']}]}))
+    with pytest.raises(ValueError, match='injection'):
+        check(manifest, installed)

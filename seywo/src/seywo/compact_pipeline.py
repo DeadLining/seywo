@@ -106,7 +106,11 @@ def _ids_for_change(doc, change, turns, catalog):
     if role:
         sources = [source for source in sources if source["role"] == role]
     if not sources:
-        raise ValueError("compact_attribution_source_missing")
+        available = sorted({source["role"] for source in _turn_sources(turns, change["turn_indexes"])})
+        raise CompactValidationError("compact_attribution_source_missing",
+                                     attribution=change["attribution"],
+                                     turn_indexes=change["turn_indexes"],
+                                     available_roles=available)
     return sources
 
 

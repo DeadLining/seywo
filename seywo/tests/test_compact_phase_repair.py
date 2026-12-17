@@ -202,22 +202,24 @@ def test_commit_then_ack_interruption_retries_without_model_or_duplicate_version
     assert counts(config) == before
 
 
-def test_open_trailing_turn_is_not_acknowledged_by_prefix_publication(tmp_path, monkeypatch):
+def test_open_trailing_turn_keeps_claim_until_atomic_publication(tmp_path, monkeypatch):
     from test_compact_boundaries import configured, native_turn, write_source
     from test_s2 import message
-    config, _ = configured(tmp_path, monkeypatch)
+    config, transport = configured(tmp_path, monkeypatch)
     rows = native_turn(tmp_path)
     rows.extend([message('Hook 已确认', 'assistant'),
                  dict(type='event_msg', payload=dict(type='task_complete', turn_id='t1')),
                  dict(type='event_msg', payload=dict(type='task_started', turn_id='t2')),
                  dict(type='turn_context', payload=dict(turn_id='t2')), message('发布另一个目标')])
     boundary = inbox.record(config, 'live-chat', 'PreCompact', str(write_source(tmp_path, rows)))
-    assert maintain.run_chat(config, 'live-chat')['calls'] == 1
+    assert maintain.run_chat(config, 'live-chat')['calls'] == 0
     assert inbox._read(Path(boundary['_path']))['state'] == 'claimed'
     rows.extend([message('记录发布目标', 'assistant'),
                  dict(type='event_msg', payload=dict(type='task_complete', turn_id='t2'))])
     inbox.record(config, 'live-chat', 'PreCompact', str(write_source(tmp_path, rows)))
-    assert maintain.run_chat(config, 'live-chat')['state'] == 'done'
+    report = maintain.run_chat(config, 'live-chat')
+    assert report['state'] == 'done' and report['version'] == 1
+    assert transport.calls == 1 and len(transport.payloads[0]['turns']) == 2
     assert inbox._read(Path(boundary['_path']))['state'] == 'done'
 
 

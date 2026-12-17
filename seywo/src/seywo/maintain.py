@@ -80,6 +80,15 @@ def _run_chat_owned(config, chat_id):
                         receipt_state = 'failed'
                         completed.update(state='failed', error_code=failed[-1].get('error_code') or 'operation_failed')
                     if receipt_state in {'done', 'idle'} and report.get('deferred_turn'):
+                        # A terminal may already exist when the marker was first
+                        # discovered. Close the race with the watcher under lock.
+                        from .compact_recovery import recover_terminal
+                        try:
+                            if recover_terminal(config, chat_id):
+                                continue
+                        except (OSError, ValueError):
+                            # Keep the frozen source for Stop or a later retry.
+                            pass
                         receipt_state = 'partial'
                         completed['error_code'] = 'awaiting_turn_complete'
                     if receipt_state in {'done', 'idle'}:

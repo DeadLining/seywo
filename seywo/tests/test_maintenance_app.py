@@ -57,6 +57,22 @@ def test_foreign_or_path_chat_rejected(project):
             call(server, 'seywo_retry_maintenance', chat_id=chat)
 
 
+def test_cli_and_panel_share_one_retry_after_import(project, monkeypatch):
+    from argparse import Namespace
+    from seywo.cli import _compact
+
+    config, server = project
+    status.record(config, 'chat', 'failed', error_code='maintainer_exception')
+    launched = []
+    monkeypatch.setattr('seywo.hook.spawn', lambda *args: launched.append(args) or True)
+    args = Namespace(config=Path(config['_path']), chat='chat', compact_command='retry')
+    result = _compact(args)
+    assert result['accepted'] and result['chat_id'] == 'chat'
+    assert result['retried'] == 0 and result['model_calls'] == 0
+    assert not call(server, 'seywo_retry_maintenance', chat_id='chat')['accepted']
+    assert len(launched) == 1
+
+
 def test_unimported_exact_host_chat_can_read_and_retry_local_receipt(project, monkeypatch):
     config, server = project
     monkeypatch.setattr('seywo.plugin_ui.host_thread_id', lambda *_:'current-host')

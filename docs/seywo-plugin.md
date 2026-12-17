@@ -4,6 +4,10 @@
 
 ## 安装和首次启用
 
+同机使用 Mira 和原生 Codex 时，由 Codex 市场插件独占 Codex 的 MCP 和 Hook。Mira 的插件适用助手中取消 Codex，保留其他需要的助手。其他助手的兼容入口指向实际生效的 Codex 插件目录，不在 Mira 重新安装或更新副本。先备份旧目录和适用助手清单；升级只走 Codex，版本目录变更时同步切换兼容链接，重新审核 Hook 并重连旧进程。不要把项目数据或模型设置迁入插件缓存。
+
+升级后在已初始化的测试项目上执行 `python3 scripts/verify-installed-seywo-plugin.py --project <测试项目> --mira-manifest ~/.mirasim/plugins/installed.json --host <Codex 可执行文件>`。脚本对照实际 MCP 工作目录检查同一物理目录、源码、注册及信任；不能替代 Mira 真正启动会话的回归。单个会话里 MCP 提供查询和面板，Hook 捕获压缩，两者同时存在不意味着重复发布。核对原生压缩标记、Hook 回执、队列边界、维护模型请求与版本；Stop 和稍后出现的 task_complete 可能对应两个不同的快照。
+
 在 Codex 中添加本仓库为插件市场，安装 `seywo-local` 中的 Seywo。命令行等价操作：
 
 ```sh

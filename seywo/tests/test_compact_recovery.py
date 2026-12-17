@@ -48,6 +48,64 @@ def test_stop_captures_through_40_including_older_dialogue_and_publishes_once(tm
     assert [t['user'] for t in transport.payloads[0]['turns']] == ['earlier compact work', '检查 Hook 是否就绪']
 
 
+def test_missed_hooks_recover_only_through_compacted_turn(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows.insert(-2, rows.pop())
+    rows.extend([{'type': 'turn_context', 'payload': {'turn_id': 'outside'}},
+                 message('不要提前整理'), message('续聊', 'assistant')])
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    report = maintain.run_chat(config, 'live-chat')
+    assert not report['deferred_turn'] and report['version'] == 1
+    assert transport.calls == 1
+    assert [(t['user'], t['assistant']) for t in transport.payloads[0]['turns']] == [
+        ('earlier compact work', 'older answer'), ('检查 Hook 是否就绪', '已验证')]
+    assert not discover(config, 'live-chat', source)['queued']
+
+
+def test_watcher_seals_aborted_midturn_without_stop(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1]]
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    assert transport.calls == 0
+    rows.append({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 't1'}})
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['version'] == 1
+    assert transport.calls == 1 and transport.payloads[0]['turns'][-1]['assistant'] == ''
+    assert not discover(config, 'live-chat', source)['queued']
+
+
+def test_two_markers_in_one_open_turn_and_concurrent_recovery(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from seywo.compact_recovery import discover
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1], marker(41, '10:56:00')]
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    assert transport.calls == 0
+    rows.extend([message('已完成', 'assistant'),
+                 {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't1'}}])
+    write_source(tmp_path, rows)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: discover(config, 'live-chat', source), range(8)))
+    assert len(inbox.pending(config)) == 1
+    result = maintain.run_chat(config, 'live-chat')
+    assert result['version'] == 1 and result['settled_windows'] == 2
+    for number in [40, 41]:
+        assert inbox.window_receipt(config, 'live-chat', f'window-{number}')['state'] == 'done'
+    assert not discover(config, 'live-chat', source)['queued']
+    assert transport.calls == 1 and len(transport.payloads[0]['turns']) == 2
+
+
 def test_panel_open_without_admitted_chat_recovers_once(tmp_path, monkeypatch):
     import asyncio
     import sqlite3

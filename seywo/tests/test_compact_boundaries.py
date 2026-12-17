@@ -198,7 +198,8 @@ def test_new_turn_does_not_implicitly_complete_an_aborted_turn(tmp_path, monkeyp
     assert len(transport.payloads[0]['turns']) == 2
 
 
-def test_closed_prefix_commits_while_the_last_turn_stays_pending(tmp_path, monkeypatch):
+@pytest.mark.parametrize('terminal', ['task_complete', 'turn_aborted'])
+def test_closed_prefix_waits_for_compact_turn_then_commits_once(tmp_path, monkeypatch, terminal):
     config, fake = configured(tmp_path, monkeypatch)
     rows = native_turn(tmp_path)
     rows.extend([message('Hook已验证', 'assistant'),
@@ -206,17 +207,26 @@ def test_closed_prefix_commits_while_the_last_turn_stays_pending(tmp_path, monke
         {'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 't2'}},
         {'type': 'turn_context', 'payload': {'turn_id': 't2'}}, message('再检查检索')])
     report = run(config, write_source(tmp_path, rows))
-    assert report['calls'] == 1
+    assert report['calls'] == 0 and report['deferred_turn']
     from seywo import maintenance_status
     assert maintenance_status.read(config, 'live-chat')['waiting_for_turn']
-    assert len(fake.payloads[0]['turns']) == 1
-    assert fake.payloads[0]['turns'][0]['assistant'] == 'Hook已验证'
+    with Store(config, read_only=True) as store:
+        assert store.db.execute('SELECT count(*) FROM current_sources').fetchone()[0]
+        for table in ('narrative_revisions', 'delta_progress', 'compact_batches'):
+            assert not store.db.execute(f'SELECT 1 FROM {table}').fetchone()
     assert run(config, tmp_path / 'live.jsonl')['calls'] == 0
-    rows.extend([message('检索已经验证', 'assistant'),
-        {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't2'}}])
-    assert run(config, write_source(tmp_path, rows))['calls'] == 1
-    assert len(fake.payloads[-1]['turns']) == 1
-    assert fake.payloads[-1]['turns'][0]['user'] == '再检查检索'
+    answer = '检索已经验证' if terminal == 'task_complete' else ''
+    if answer:
+        rows.append(message(answer, 'assistant'))
+    rows.append({'type': 'event_msg', 'payload': {'type': terminal, 'turn_id': 't2'}})
+    source = write_source(tmp_path, rows)
+    assert inbox.resume_turn(config, 'live-chat', str(source))
+    assert maintain.run_chat(config, 'live-chat')['version'] == 1
+    assert fake.calls == 1 and fake.payloads[0]['turns'] == [
+        {'index': 0, 'user': '检查 Hook 是否就绪', 'assistant': 'Hook已验证'},
+        {'index': 1, 'user': '再检查检索', 'assistant': answer}]
+    assert not inbox.resume_turn(config, 'live-chat', str(source))
+    assert run(config, source)['calls'] == 0
 
 
 def test_terminal_event_without_new_body_does_not_replay_a_committed_turn(tmp_path, monkeypatch):

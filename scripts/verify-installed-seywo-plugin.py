@@ -35,7 +35,31 @@ def verify_installed_payload(repository, installed):
     return len(files)
 
 
-def verify(project, host_chat=None, host_binary="codex"):
+def verify_mira_binding(manifest, installed):
+    entries = [p for p in json.loads(manifest.read_text(encoding='utf-8'))['plugins']
+               if p.get('name') == 'seywo' and p.get('enabled')]
+    if len(entries) != 1 or entries[0]['id'] != 'seywo@seywo-local':
+        raise ValueError('expected one active Mira Seywo compatibility entry')
+    agents = entries[0].get('agents')
+    if not isinstance(agents, list) or not agents or 'codex' in agents:
+        raise ValueError('Mira Codex injection must be off; use the native plugin')
+    alias = Path(entries[0]['path'])
+    if not alias.is_absolute() or not alias.is_dir() or not alias.samefile(installed):
+        raise ValueError('separate or stale Mira Seywo installation')
+    mcp = manifest.parent.parent / 'mcp.json'
+    servers = [s for s in json.loads(mcp.read_text(encoding='utf-8'))['servers']
+               if s.get('enabled', True) and (s.get('name') == 'seywo'
+                                              or s.get('plugin') == entries[0]['id'])]
+    if len(servers) != 1 or set(servers[0].get('agents') or []) != set(agents):
+        raise ValueError('stale Mira MCP injection')
+    server = servers[0]
+    if (server.get('plugin') != entries[0]['id'] or server.get('args') != ['--mcp']
+            or not Path(server['command']).samefile(installed / 'bin/seywo-host')):
+        raise ValueError('foreign Mira MCP command')
+    return str(installed.resolve(strict=True))
+
+
+def verify(project, host_chat=None, host_binary="codex", mira_manifest=None):
     def cli(*arguments):
         result = subprocess.run([host_binary, *arguments], cwd=project, capture_output=True,
                                 text=True, timeout=30, check=True)
@@ -50,6 +74,8 @@ def verify(project, host_chat=None, host_binary="codex"):
     assert len(registered) == 1
     transport = registered[0]['transport']
     installed = Path(transport['cwd'])
+    if mira_manifest:
+        verify_mira_binding(mira_manifest, installed)
     expected = json.loads((Path(__file__).resolve().parents[1] / 'seywo/mcp.json').read_text())['mcpServers']['seywo']
     assert transport['command'] == expected['command']
     assert transport['args'] == expected['args']
@@ -103,6 +129,15 @@ def verify(project, host_chat=None, host_binary="codex"):
             actual = sorted(hook['eventName'] for hook in plugin_hooks)
             expected_events = sorted(key[0].lower() + key[1:] for key in declared)
             assert actual == expected_events, {'expected': expected_events, 'actual': actual}
+            if mira_manifest:
+                for entry in hooks['data']:
+                    for hook in entry['hooks']:
+                        if hook in plugin_hooks:
+                            if (not hook['enabled'] or hook['trustStatus'] != 'trusted'
+                                    or not Path(hook['sourcePath']).samefile(installed / 'hooks.json')):
+                                raise ValueError('inactive or foreign Seywo hook: ' + hook['eventName'])
+                        elif hook.get('enabled') and 'seywo-host' in (hook.get('command') or ''):
+                            raise ValueError('additional Seywo hook: ' + hook['eventName'])
             server = wait_server(request, thread)
             # Older desktop backends omit runtimeStatus. Actual calls below
             # establish connectivity rather than inferring it from inventory.
@@ -165,6 +200,7 @@ def verify(project, host_chat=None, host_binary="codex"):
             assert not (installed / '.seywo').exists()
             return {'passed': True, 'project': str(project), 'plugin_version': plugin['version'],
                     'installed_path': str(installed), 'host': host, 'tools': len(tools),
+                    'mira_binding_checked': bool(mira_manifest),
                     'installed_payload_files_verified': payload_files,
                     'model_backend': model.get('backend'),
                     'hooks': [{'event': hook['eventName'], 'trust': hook['trustStatus']} for hook in plugin_hooks],
@@ -191,10 +227,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--mira-manifest', type=Path, help='Check Mira installed.json against the active Codex plugin')
     parser.add_argument('--host', default='codex', help='Codex executable; use the running desktop backend for desktop acceptance')
     parser.add_argument('--chat', help='Exact existing host thread; verify installed STDIO automatic binding without resuming it')
     args = parser.parse_args()
-    report = verify(args.project.resolve(strict=True), args.chat, args.host)
+    report = verify(args.project.resolve(strict=True), args.chat, args.host, args.mira_manifest)
     output = json.dumps(report, ensure_ascii=False, indent=2) + '\n'
     if args.report:
         args.report.write_text(output)

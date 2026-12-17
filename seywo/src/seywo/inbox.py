@@ -102,7 +102,7 @@ def record(config, chat_id: str, event: str, transcript: str, *, marker=None) ->
         return _record(config, chat_id, event, transcript, marker)
 
 
-def _record(config, chat_id: str, event: str, transcript: str, marker=None) -> dict:
+def _record(config, chat_id: str, event: str, transcript: str, marker=None, *, turn_end=None) -> dict:
     """Persist before returning. Raises only for programming errors."""
     if event not in EVENTS:
         raise ValueError("unsupported hook event")
@@ -121,6 +121,9 @@ def _record(config, chat_id: str, event: str, transcript: str, marker=None) -> d
                     return {**previous, 'coalesced': True}
                 capture, _ = store.capture_source(source, chat_id, dialogue=True,
                                                   boundary=(marker['end'], marker['sha']))
+                frozen = str(capture)
+            elif turn_end:
+                capture, _ = store.capture_source(source, chat_id, dialogue=True, boundary=turn_end)
                 frozen = str(capture)
             else:
                 frozen = _snapshot(store, source, chat_id)

@@ -54,6 +54,15 @@ def test_normalized_first_item_has_one_shared_current_and_anchor_identity(operat
     assert doc["overview"]["open_question_ids"] == [doc["items"][1]["id"]]
 
 
+def test_provider_new_with_target_resolves_virtual_anchor_to_target():
+    semantic = batch([
+        change("new", "邮件调查进展", 4),
+    ], anchor=5)
+    checked = validate(semantic, [0], {4})
+    assert checked["changes"][0]["operation"] == "update"
+    assert checked["segments"][0]["anchor_index"] == 4
+
+
 def test_later_unbound_update_is_rejected_instead_of_creating_or_merging_an_item():
     semantic = batch([change("update", "邮件调查"), change("update", "税额调查")])
     with pytest.raises(ValueError, match="compact_target_required"):

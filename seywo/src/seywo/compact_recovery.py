@@ -10,7 +10,7 @@ import re
 from . import inbox
 from .admission import require_human
 from .project_scope import SourceOwnerMismatch
-from .dialogue_capture import _CHUNK, _OversizedRecord
+from .dialogue_capture import _CHUNK, _OversizedRecord, TurnEnd
 from .locking import file_lock, lifecycle
 from .store import Store
 from .transcript_slice import TranscriptSlice
@@ -187,6 +187,56 @@ def preview(config, chat, source):
     return {'chat_id': chat, 'pending': _scan(config, chat, Path(source), save=False)['pending'], 'model_calls': 0}
 
 
+def recover_terminal(config, chat, source=None):
+    """Under the inbox lock, extend a deferred capture only to its own terminal.
+
+    Stop can be absent (abort), or precede the import of a recovered marker.
+    Never use a later live EOF as the boundary for that earlier compact.
+    """
+    with Store(config, read_only=True) as store:
+        last = store.db.execute(
+            'SELECT c.turn_id,c.byte_end,c.raw_sha256,c.reason,m.transcript,c.ordinal,c.record_no '
+            'FROM current_sources c JOIN compact_streams m ON m.segment_id=c.segment_id '
+            'WHERE c.chat_id=? ORDER BY c.ordinal DESC,c.record_no DESC LIMIT 1', (chat,)).fetchone()
+    if not last or not last['turn_id'] or last['reason'] == 'unterminated_record':
+        return False
+    path = Path(last['transcript'])
+    if source is not None and Path(source) != path:
+        return False
+    if not any(item.get('imported_cursor') == [last['ordinal'], last['record_no']]
+               and item.get('transcript') == str(path) for item in inbox._open_for(config, chat)):
+        return False
+    fields = {'type': True, 'payload': {'type': True, 'turn_id': True}}
+    with path.open('rb') as handle:
+        handle.seek(last['byte_end'])
+        tail = TranscriptSlice(handle, os.fstat(handle.fileno()).st_size)
+        while first := tail.readline(_CHUNK):
+            row, _, sha, complete = _OversizedRecord(tail, first).record(fields)
+            if not complete or not isinstance(row, dict):
+                break
+            kind = row.get('type')
+            if kind in ('session_meta', 'compacted'):
+                break
+            if kind not in ('event_msg', 'turn_context'):
+                continue
+            payload = row.get('payload')
+            if not isinstance(payload, dict) or payload.get('turn_id') not in (None, last['turn_id']):
+                break
+            if kind == 'event_msg' and payload.get('type') in ('task_complete', 'turn_aborted'):
+                if not payload.get('turn_id'):
+                    break
+                end = TurnEnd(tail.tell(), sha, last['turn_id'], (last['byte_end'], last['raw_sha256']))
+                saved = inbox._record(config, chat, 'Stop', str(path), turn_end=end)
+                return saved['state'] == 'pending'
+    return False
+
+
 def discover(config, chat, source):
     with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
-        return _scan(config, chat, Path(source), save=True)
+        found = _scan(config, chat, Path(source), save=True)
+        if not found.get('queued') and not found.get('excluded') and config.get('hook', {}).get('enabled'):
+            from . import maintenance_status
+            status = maintenance_status._load(maintenance_status._path(config, chat))
+            if status.get('error_code') == 'awaiting_turn_complete' and not (Path(config['_path']).parent / 'disabled').exists():
+                found['queued'] = recover_terminal(config, chat, source)
+        return found
