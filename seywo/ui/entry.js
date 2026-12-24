@@ -1,7 +1,8 @@
 import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 import { mountPanel } from './panel.js';
 const root = document.querySelector('#app');
-const app = new App({ name: 'Seywo', version: '0.6.0' }, {});
+import { createElement, LocateFixed, Pencil, RefreshCw, RotateCcw, ZoomIn, ZoomOut, Scan, X } from 'lucide';
+const app = new App({ name: 'Seywo', version: '0.7.0' }, {});
 let initial = {}, controller;
 app.ontoolresult = params => { initial = params.structuredContent || {}; if (controller)
     controller.open(initial); };
@@ -39,8 +40,11 @@ try {
     if (capabilities?.sandbox?.permissions?.clipboardWrite && navigator.clipboard?.writeText) {
         actions.copyTask = text => navigator.clipboard.writeText(text);
     }
+    actions.editProgress = args => serverTool('seywo_edit_progress', args);
+    const icon = name => createElement({LocateFixed, Pencil, RefreshCw, RotateCcw, ZoomIn, ZoomOut, Scan, X}[name]);
+    actions.icon = icon;
     const seed = initial;
-    controller = await mountPanel(root, call, seed, capabilities?.experimental?.['seywo/read-only'] ? { modelStatus: actions.modelStatus, readOnly: true } : actions);
+    controller = await mountPanel(root, call, seed, capabilities?.experimental?.['seywo/read-only'] ? { icon, modelStatus: actions.modelStatus, readOnly: true } : actions);
     if (initial !== seed)
         await controller.open(initial);
 }

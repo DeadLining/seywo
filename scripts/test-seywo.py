@@ -24,7 +24,7 @@ def command(args=()):
         '--python', '3.12',
         '--with-requirements', str(SEYWO / 'runtime/requirements.lock'),
         '--with', 'pytest',
-        'python', '-I', '-m', 'pytest', '-q', '-c', str(SEYWO / 'pyproject.toml'),
+        'python', '-I', '-X', 'utf8', '-m', 'pytest', '-q', '-c', str(SEYWO / 'pyproject.toml'),
         *(args or [str(SEYWO / 'tests')]),
     ]
 

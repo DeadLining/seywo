@@ -87,7 +87,7 @@ def memory_args(store, **changes):
     )
 
 
-def test_all_nine_tools_annotations_and_readonly_startup(project):
+def test_all_tools_annotations_and_readonly_startup(project):
     store, cfg, _, _ = project
 
     async def check():
@@ -104,6 +104,7 @@ def test_all_nine_tools_annotations_and_readonly_startup(project):
                 "resume",
                 "status",
                 "remember",
+                "project_overview", "project_timeline", "project_evolution", "project_decisions", "project_evidence",
             ]
         }
         for tool in tools:
@@ -365,7 +366,7 @@ def test_real_stdio_handshake_list_and_call(project):
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                assert len((await session.list_tools()).tools) == 9
+                assert len((await session.list_tools()).tools) == 14
 
                 async def invoke(name, **args):
                     response = await session.call_tool(name, args)
@@ -377,6 +378,8 @@ def test_real_stdio_handshake_list_and_call(project):
                     return json.loads(response.content[0].text)
 
                 found = await invoke("seywo_search", query="索引")
+                for name in ('overview', 'timeline', 'evolution', 'decisions'):
+                    assert (await invoke('seywo_project_' + name))['model_calls'] == 0
                 assert len(found["results"]) == 2
                 hit = found["results"][0]
                 source = await invoke(

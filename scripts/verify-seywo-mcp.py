@@ -36,6 +36,7 @@ async def verify(config, query):
             "resume",
             "status",
             "remember",
+            "project_overview", "project_timeline", "project_evolution", "project_decisions", "project_evidence",
         )
     }
     results = []
@@ -118,7 +119,7 @@ async def verify(config, query):
         },
         "real_project_writes": False,
         "model_calls": 0,
-        "remember_boundary": "All nine tools, including remember, exercised through real stdio in isolated fixture test_real_stdio_handshake_list_and_call",
+        "remember_boundary": "Remember exercised through real stdio in isolated fixture test_real_stdio_handshake_list_and_call",
         "codex_boundary": "CLI recognizes project registration; current chat native tool refresh is not established by stdio acceptance",
         "source_sha256": {
             str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()

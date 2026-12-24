@@ -7,6 +7,8 @@ from .retrieval import Retrieval, serialize, snapshot
 from .store import Store
 
 INSTRUCTIONS = """Use Seywo for this project's history when needed. Default scope is all imported chats;
+For cross-chat progress use seywo_project_overview, then seywo_project_evidence and read_source.
+Project nodes are synthesized claims; only the explicit goal field is user-locked.
 chat_ids selects one or multiple chats. Start with seywo_recall for work decisions or seywo_search
 for exact historical dialogue. Expand hit IDs or read pinned source ranges before relying on them.
 Use seywo_resume only when resuming work, not as fixed per-turn context. Read narrative for a chat's
@@ -49,6 +51,36 @@ def create_server(config_path: Path | None = None, *, config_resolver=None):
         current_path = await resolve_path()
         with Store(load_config(current_path), read_only=True) as store, snapshot(store):
             return serialize(getattr(Retrieval(store), method)(**kwargs))
+
+    async def project(mode, offset, limit, max_bytes, node_id=None):
+        from .progress import query
+        with Store(load_config(await resolve_path()), read_only=True) as store:
+            return serialize(query(store, mode, node_id, offset, limit, max_bytes))
+
+    @server.tool(annotations=read, structured_output=False)
+    async def seywo_project_overview(offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
+        """Read the locked goal, synthesized mainline, issues and directions. Check state and evidence."""
+        return await project('overview', offset, limit, max_bytes)
+
+    @server.tool(annotations=read, structured_output=False)
+    async def seywo_project_timeline(offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
+        """Read project phases and milestones by latest supporting event, newest first."""
+        return await project('timeline', offset, limit, max_bytes)
+
+    @server.tool(annotations=read, structured_output=False)
+    async def seywo_project_evolution(offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
+        """Read project nodes, including branches and typed links. Targets may be on other pages."""
+        return await project('evolution', offset, limit, max_bytes)
+
+    @server.tool(annotations=read, structured_output=False)
+    async def seywo_project_decisions(offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
+        """Read cross-chat decisions including superseded choices, not proof of approval."""
+        return await project('decisions', offset, limit, max_bytes)
+
+    @server.tool(annotations=read, structured_output=False)
+    async def seywo_project_evidence(node_id: str, offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
+        """Resolve one project node id to pinned chat/event/snapshot ranges for seywo_read_source."""
+        return await project('evidence', offset, limit, max_bytes, node_id)
 
     @server.tool(annotations=read, structured_output=False)
     async def seywo_search(
@@ -177,7 +209,11 @@ def create_server(config_path: Path | None = None, *, config_resolver=None):
         limit: int = 3,
         max_bytes: int = 4096,
     ) -> str:
-        """Recall matching short narrative items and source-backed explicit work memories.
+        """Rank local work memories, narrative items and their project and dialogue evidence.
+
+        match=related or dependency means an indirect connection. For project_title and
+        project_preview verify project_node_id via seywo_project_evidence. Raw fallback
+        results have match=raw and no title. Expand id to verify the underlying record.
 
         Default project-wide, optionally selected chats. Read source evidence before relying
         on claims. No match: try original dialogue with seywo_search, without extraction.

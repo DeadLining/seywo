@@ -1,6 +1,12 @@
 # Seywo MCP
 
-Seywo 的 MCP 是 Codex 使用历史记录的入口。插件模式会根据当前 Chat 的宿主上下文自动绑定当前项目；独立运行时可以显式传入项目配置。两种入口使用同一个本地内核和同一套九个历史工具，读取不会调用模型、访问网络或自动导入内容。
+Seywo 的 MCP 是 Codex 使用历史记录的入口。插件模式会根据当前 Chat 的宿主上下文自动绑定当前项目；独立运行时可以显式传入项目配置。两种入口使用同一个本地内核和九个历史工具、五个项目进度查询工具。读取不会调用模型、访问网络或自动导入内容。
+
+## 项目进度
+
+`seywo_project_overview` 查看主线，`seywo_project_timeline` 查看阶段和里程碑，`seywo_project_evolution` 查看完整关系，`seywo_project_decisions` 查看决策。以上结果的 `id` 可传给 `seywo_project_evidence(node_id=...)`，再按返回的 chat/event/snapshot 和 start/end 通过 `seywo_read_source` 核验原文。均支持 `offset`、`limit` 和 `max_bytes`。
+
+`state` 区分 `empty`、`pending`、`failed` 和 `ready`。`version` 为已发布项目版本，`revision` 为编辑冲突检查用的内部修订号。`goal` 仅指用户锁定值；模型归纳的目标是候选节点。来源被撤回后相关版本不可再用。`seywo_edit_progress` 仅面板可见，不能通过 Agent 隐式锁定用户目标。
 
 ## 工具
 
@@ -11,10 +17,15 @@ Seywo 的 MCP 是 Codex 使用历史记录的入口。插件模式会根据当�
 | `seywo_read_narrative` | 读取某个 Chat 的主线、阶段、支线和分页节点。 |
 | `seywo_expand` | 展开搜索命中的 opaque ID，回读节点、记忆或来源证据。 |
 | `seywo_packet` | 在一个 UTF-8 字节预算内组合检索命中和有限原文片段。 |
-| `seywo_recall` | 优先读取当前主线事项和显式工作记忆的凝练结果。 |
+| `seywo_recall` | 按相关性召回显式记忆、任务摘要、项目结论和关联证据。缺少摘要时可返回原文片段。 |
 | `seywo_resume` | 恢复项目或指定 Chat 的当前目标、停点、未决问题和下一步。 |
 | `seywo_status` | 查看已导入来源覆盖、Chat 数、整理账本、记忆数量和当前后台整理状态。 |
 | `seywo_remember` | 唯一写入工具；必须使用本项目已索引来源和精确引用保存工作记忆。 |
+| `seywo_project_overview` | 查看项目锁定目标、主线节点、当前问题和后续方向。 |
+| `seywo_project_timeline` | 查看项目阶段与里程碑。 |
+| `seywo_project_evolution` | 查看项目节点及跨会话演化关系。 |
+| `seywo_project_decisions` | 查看项目决策，包括被替代或否定的选择。 |
+| `seywo_project_evidence` | 将项目节点解析为可由 `seywo_read_source` 核验的原文坐标。 |
 
 默认响应是一个紧凑 JSON 文本，通常不超过 4096 UTF-8 字节。超出预算时会明确返回所需预算，调用方可以提高 `max_bytes` 或继续分页；不会默默截断或跳过结果。默认搜索只包含用户和助手正文，工具调用内容需要显式传入 `include_tools=true`。内部推理、系统指令和机械流不提供给 MCP。
 
@@ -63,7 +74,7 @@ seywo/bin/seywo --config "/absolute/project/.seywo/config.json" mcp
 新增的 `seywo_retry_maintenance(chat_id=...)` 仅向 App 暴露，用于用户点击重试。
 它复用已保存的边界、原始来源和进度，调度既有后台任务并立即返回；重试中的实际整理
 仍按原模型配置和调用预算执行。同一 Chat 等待或运行期间重复点击不重复调度。
-它不增加模型可见工具，不改变九个历史工具的读写边界。
+它仍是 App-only 操作，不改变九个历史工具的读写边界；项目进度的五个只读查询工具单独面向 Agent，并不会写入项目。
 
 每个 Chat 只保留一份小状态文件，不追加 Compact 记录或对话副本。后台中断由本地
 进程锁识别。失败还会在下一次启动或提交消息时，通过 Hook 的原生提示提醒一次；
@@ -74,3 +85,12 @@ seywo/bin/seywo --config "/absolute/project/.seywo/config.json" mcp
 `seywo_model_list` 仅向 App 暴露，通过本机 Codex 的 `model/list` 读取模型目录，支持分页和有界超时，不创建 Chat 或调用模型生成内容。列表按需读取，读取失败可重试，已有模型选择不会被清空。模型目录不代表账户权限验证；`seywo_model_test` 使用所选模型执行一次显式测试，并返回安全错误代码、固定原因、耗时和所请求的模型身份。该接口不增加模型可见的历史工具。
 
 `seywo_model_save` 和 `seywo_model_test` 接受 Codex 的 `reasoning_effort`。`auto` 保持低消耗策略；手选档位须由当前目标模型目录确认支持，未确认时在生成前返回错误。测试未提供该参数时沿用已保存值；保存 `auto` 会清除当前用户的强度覆盖，并对本机所有项目生效。`seywo_model_status` 返回已保存档位和解析后的 `effective_model`；`seywo_model_list.default_model` 提供宿主实际默认目标，面板据此显示跟随默认模型时的对应档位。
+
+
+### 召回与自动接续
+
+`seywo_recall` 在当前项目内使用原词、去除问句成分后的关键词、常用别称和显式记忆别名。每个变体最多取 32 条对话命中用于匹配证据。传入非空 `chat_ids` 后不引入全项目结论。精确查原话仍用 `seywo_search` 的 raw 模式。
+
+结果的 `match` 表示匹配路径。memory、summary、source、project 分别指显式记忆、任务摘要、原文证据和项目归纳。related 与 dependency 为间接关联。raw 是无凝练结果时返回的原文片段，可能没有 title。用 id 展开原记录，用 project_node_id 获取项目级证据。原文可能记录过时决定，需核对状态和日期。
+
+SessionStart 在会话预览之外补充可用的项目级历史。UserPromptSubmit 在本地按问题召回，查询过长时跳过问题匹配。原文兜底结果不自动注入。项目补充最多 1800 UTF-8 字节，合计历史上限 6000 字节，优先保留当前会话的纠正。没有可用记录时不虚构历史。聊天预览仍只显示本会话内容。项目归纳会使用模型，读取、排名和注入不调用模型。

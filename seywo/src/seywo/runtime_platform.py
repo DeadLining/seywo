@@ -10,6 +10,7 @@ import signal
 import shutil
 import stat
 import subprocess
+import sys
 import time
 
 
@@ -223,11 +224,23 @@ def native_codex_candidate(candidate, *, platform=None):
     return [str(candidate)] if os.access(candidate, os.X_OK) else None
 
 
+def _chatgpt_cli():
+    if sys.platform == 'darwin':
+        for base in (Path('/Applications'), Path.home() / 'Applications'):
+            if command := native_codex_candidate(
+                    base / 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'):
+                return command
+    return None
+
+
 def find_codex():
     host = os.environ.get('CODEX_APP_RUNTIME_CLI_PATH', '')
     if host and Path(host).is_absolute():
         if command := native_codex_candidate(host):
             return command
+    # Desktop MCP may omit the host hint while PATH points to an older standalone CLI.
+    if command := _chatgpt_cli():
+        return command
     # Prefer a native Windows executable before any npm command shim.
     names = ('codex.exe', 'codex') if os.name == 'nt' else ('codex',)
     for name in names:
@@ -236,10 +249,8 @@ def find_codex():
                 return command
     if os.name == 'posix':
         for base in (Path('/Applications'), Path.home() / 'Applications'):
-            for relative in ('Codex.app/Contents/Resources/codex',
-                             'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'):
-                if command := native_codex_candidate(base / relative):
-                    return command
+            if command := native_codex_candidate(base / 'Codex.app/Contents/Resources/codex'):
+                return command
     return None
 
 

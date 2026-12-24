@@ -97,6 +97,7 @@ def app_server_command(command, home):
         'features.goals=false',
         'features.skill_search=false',
         'features.skip_host_skill_discovery=true',
+        'tools.experimental_request_user_input.enabled=false',
         'project_doc_max_bytes=0',
         'web_search="disabled"',
         'memories.use_memories=false',

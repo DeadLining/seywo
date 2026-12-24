@@ -93,7 +93,7 @@ def test_host_entry_serves_relocated_project_and_offline_hook(tmp_path):
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=60)) as session:
                 await session.initialize()
-                assert len((await session.list_tools()).tools) == 22
+                assert len((await session.list_tools()).tools) == 28
                 assert not (project / '.seywo').exists()
                 setup = await session.call_tool('seywo_initialize_project', {})
                 assert not setup.isError

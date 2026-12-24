@@ -193,7 +193,7 @@ def test_other_events_and_bad_payload_exit_zero(tmp_path, monkeypatch):
     assert run(monkeypatch, payload) == []
 
 
-def test_session_end_starts_only_deletion_reconciliation(tmp_path, monkeypatch):
+def test_session_end_starts_only_deletion_reconciliation_without_recovery_work(tmp_path, monkeypatch):
     from seywo import chat_deletion
 
     config, _, payload = project(tmp_path, event='SessionEnd')
@@ -201,6 +201,18 @@ def test_session_end_starts_only_deletion_reconciliation(tmp_path, monkeypatch):
     spawned = run(monkeypatch, payload)
     assert len(spawned) == 1
     assert spawned[0][6:] == ['seywo.chat_deletion', '--config', config['_path'], '--settle']
+    assert not inbox.pending(config)
+
+
+def test_session_end_uses_the_shared_terminal_recovery(tmp_path, monkeypatch):
+    from seywo import chat_deletion
+    config, source, payload = project(tmp_path, event='SessionEnd')
+    monkeypatch.setattr(chat_deletion, 'available', lambda _: True)
+    calls = []
+    monkeypatch.setattr(hook, 'recover_current', lambda *args: calls.append(args) or True)
+    spawned = run(monkeypatch, payload)
+    assert calls == [(config, 'chat-1', str(source), 'SessionEnd')]
+    assert any(args[6:] == ['seywo.chat_deletion', '--config', config['_path'], '--settle'] for args in spawned)
     assert not inbox.pending(config)
 
 

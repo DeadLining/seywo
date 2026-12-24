@@ -249,7 +249,7 @@ class Retrieval:
             "evidence_count": len(item["evidence"]),
         }
 
-    def _derived(self, tokens, chats, include_superseded=False):
+    def _derived(self, tokens, chats, include_superseded=False, *, memories_only=False):
         def matches(value):
             indexed = set(search_tokens(value).split())
             return all(t in indexed for t in tokens)
@@ -266,6 +266,7 @@ class Retrieval:
                         "id": identity("m", memory["id"]),
                         "kind": "memory",
                         "memory_id": memory["id"],
+                        "scope": memory["scope"],
                         "chat_id": memory["chat_id"],
                         "title": memory["title"],
                         "type": memory["kind"],
@@ -281,6 +282,8 @@ class Retrieval:
                         ],
                     }
                 )
+        if memories_only:
+            return rows
         for row, doc in self._documents(chats):
             rows.extend(
                 self._node(row, i)
@@ -445,9 +448,12 @@ class Retrieval:
         limit=3,
         max_bytes=4096,
     ):
-        tokens, chats = self.query(query), self.scope(chat_ids)
+        from .recall import current_project, ranked
+        self.query(query)
+        chats = self.scope(chat_ids)
+        project = None if chat_ids else current_project(self)
         return page(
-            self._derived(tokens, chats, include_superseded),
+            ranked(self, query, chats, project, include_superseded),
             offset=offset,
             limit=limit,
             max_bytes=max_bytes,

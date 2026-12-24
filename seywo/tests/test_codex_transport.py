@@ -186,3 +186,13 @@ def test_model_worker_does_not_edit_user_configuration(tmp_path, monkeypatch):
     assert result['error'] is None, result
     assert config.read_text() == 'model="fixture"\n'
     assert skill.read_text() == 'private skill'
+
+
+def test_internal_app_server_disables_request_user_input_tool(tmp_path):
+    from seywo.codex_runtime import app_server_command
+
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / 'config.toml').write_text('')
+    args = app_server_command(['codex'], home)
+    assert 'tools.experimental_request_user_input.enabled=false' in args

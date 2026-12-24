@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from seywo import inbox, maintain
+from seywo.store import Store
 from test_compact_boundaries import configured, native_turn, message, write_source
 from test_hook import run
 
@@ -63,6 +64,77 @@ def test_missed_hooks_recover_only_through_compacted_turn(tmp_path, monkeypatch)
     assert [(t['user'], t['assistant']) for t in transport.payloads[0]['turns']] == [
         ('earlier compact work', 'older answer'), ('检查 Hook 是否就绪', '已验证')]
     assert not discover(config, 'live-chat', source)['queued']
+
+
+def test_recover_terminal_inherits_turn_id_from_the_same_frozen_capture(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover, recover_terminal
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1]]
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    # Reproduce legacy captures imported before the compact marker carried its turn ID.
+    with Store(config) as store:
+        store.db.execute("UPDATE source_fragments SET projection_json=json_set(projection_json, '$.turn_id', null) WHERE json_extract(projection_json,'$.kind')='compacted'")
+    rows.extend([message('已验证', 'assistant'), {'type': 'turn_context', 'payload': {'turn_id': 't1'}},
+                 {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't1'}}])
+    write_source(tmp_path, rows)
+    assert recover_terminal(config, 'live-chat', source)
+    assert maintain.run_chat(config, 'live-chat')['version'] == 1
+    assert transport.calls == 1 and transport.payloads[0]['turns'][-1]['assistant'] == '已验证'
+
+
+def test_recover_terminal_without_turn_id_rejects_next_turn(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover, recover_terminal
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1]]
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    with Store(config) as store:
+        store.db.execute("UPDATE source_fragments SET projection_json=json_set(projection_json, '$.turn_id', null)")
+    rows.extend([{'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 't2'}},
+                 {'type': 'turn_context', 'payload': {'turn_id': 't2'}},
+                 {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't2'}}])
+    write_source(tmp_path, rows)
+    assert not recover_terminal(config, 'live-chat', source)
+    assert transport.calls == 0
+
+
+def test_session_end_recovers_saved_source_without_transcript_payload(tmp_path, monkeypatch):
+    from seywo import chat_deletion
+    config, transport, source, event = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1]]
+    write_source(tmp_path, rows)
+    assert run(monkeypatch, {**event, 'hook_event_name': 'PostCompact'}, expected_output=RECEIVED)
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    rows.extend([message('会话结束时已完整', 'assistant'),
+                 {'type': 'turn_context', 'payload': {'turn_id': 't1'}},
+                 {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't1'}}])
+    write_source(tmp_path, rows)
+    monkeypatch.setattr(chat_deletion, 'available', lambda _: True)
+    assert run(monkeypatch, {**event, 'hook_event_name': 'SessionEnd', 'transcript_path': ''})
+    assert maintain.run_chat(config, 'live-chat')['version'] == 1
+    assert transport.calls == 1
+    assert transport.payloads[0]['turns'][-1]['assistant'] == '会话结束时已完整'
+
+
+def test_terminal_recovery_never_crosses_the_next_compact(tmp_path, monkeypatch):
+    from seywo.compact_recovery import discover, recover_terminal
+    config, transport, source, _ = fixture(tmp_path, monkeypatch)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    rows[-3:] = [rows[-1]]
+    write_source(tmp_path, rows)
+    assert discover(config, 'live-chat', source)['queued']
+    assert maintain.run_chat(config, 'live-chat')['deferred_turn']
+    rows.extend([marker(41, '11:00:00'), message('下一轮', 'user'),
+                 {'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': 't1'}}])
+    write_source(tmp_path, rows)
+    assert not recover_terminal(config, 'live-chat', source)
+    assert transport.calls == 0
 
 
 def test_watcher_seals_aborted_midturn_without_stop(tmp_path, monkeypatch):

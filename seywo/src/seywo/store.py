@@ -554,6 +554,9 @@ class Store:
             for chat_id, in args:
                 forget_chat(self.db, chat_id)
             self.db.executemany("DELETE FROM chats WHERE id=?", args)
+            if args:
+                from .progress import invalidate
+                invalidate(self.db)
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='artifact_hidden'").fetchone():
                 self.db.execute('DELETE FROM artifact_hidden WHERE id NOT IN (SELECT id FROM artifact_refs)')
             from .storage_lifecycle import collect_database

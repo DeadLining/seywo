@@ -14,7 +14,7 @@ export function artifactControls({root, content, el, button, call, act, state, e
         if (!dialog.open) dialog.showModal();
         return generation;
     }
-    const current = token => dialog.open && token === generation && state.tab === 'artifacts';
+    const current = token => dialog.open && token === generation && ['artifacts','work'].includes(state.tab);
     function message(text) { body.append(el('p', text, 'muted')); }
     async function action(row, kind) {
         const token = generation;
@@ -23,7 +23,7 @@ export function artifactControls({root, content, el, button, call, act, state, e
                 ...(kind === 'add' ? {event_id:row.event_id, snapshot_id:row.snapshot_id} : {})});
             if (!current(token)) return;
             if (kind === 'open' && !result.opened) { message(result.message || '打开失败'); return; }
-            dismiss(); await load();
+            dismiss(); if (state.tab === 'artifacts') await load();
         } catch { if (current(token)) message('操作未完成，请重试。'); }
     }
     async function details(row, open = false) {
@@ -42,7 +42,7 @@ export function artifactControls({root, content, el, button, call, act, state, e
             if (!data.available) message('文件已移动或删除');
             if (act) {
                 footer.hidden = false;
-                footer.append(button('移出产物', () => action(row,project?'remove_project':'remove'), 'btn-ghost artifact-remove'));
+                if (state.tab === 'artifacts') footer.append(button('移出产物', () => action(row,project?'remove_project':'remove'), 'btn-ghost artifact-remove'));
                 if (data.available) footer.append(button(data.reveal ? '显示所在位置' : '打开文件', () => action(row,'open'), 'btn-solid'));
                 if (open && data.available && !data.image && typeof data.text !== 'string') await action(row,'open');
             }
@@ -100,5 +100,5 @@ export function artifactControls({root, content, el, button, call, act, state, e
             content.replaceChildren(bar,list);count.textContent=String(data.total);
         } catch { if (visible()) error(()=>load()); }
     }
-    return {load, dismiss, reset(){dismiss(); project=false;}};
+    return {load, dismiss, details, reset(){dismiss(); project=false;}};
 }

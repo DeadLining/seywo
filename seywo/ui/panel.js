@@ -2,6 +2,7 @@ import {evidenceMarkdown} from '../../tools/seywo-ui/evidence-markdown.js';
 import {artifactControls} from './artifacts.js';
 import {chrome} from './chrome.js';
 import {workControls} from './work.js';
+import {progressPage} from './progress.js';
 /** Project panel controller. Transport is supplied by the MCP Apps entrypoint. */
 export async function mountPanel(root, call, initial = {}, actions = {}) {
     const doc = root.ownerDocument;
@@ -60,7 +61,12 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         const token = ++state.epoch;
         try {
             const data = await call({view:'work'});
-            if (token === state.epoch) {content.replaceChildren(work.workPage(data)); root.querySelector('[data-work-count]').textContent = String(data.rows.length); clearNotice();}
+            if (token !== state.epoch) return;
+            const legacy = work.workPage(data);
+            const page = data.progress ? progressPage(data, legacy, {el, button, showNode, showFile:artifacts.details, actions, reload:loadWork}) : legacy;
+            content.replaceChildren(page);
+            root.querySelector('[data-work-count]').textContent = String(data.progress?.nodes.length ?? data.rows.length);
+            clearNotice();
         } catch { if (token === state.epoch) error(loadWork); }
     }
     for (const b of tabButtons) b.onclick = () => selectTab(b.dataset.tab);
@@ -610,13 +616,13 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             if (current()) box.removeAttribute('aria-busy');
         }
     }
-    async function showNode(objectId, chat = state.chat) {
+    async function showNode(objectId, chat = state.chat, pinned = null) {
         const token = ++state.drawerEpoch;
         if (!drawer.open) drawer.showModal();
         const current = () => token === state.drawerEpoch && drawer.open;
         detail.replaceChildren(el('p', '正在定位来源…', 'muted'));
         try {
-            const data = await call({ view: 'node', object_id: objectId });
+            const data = pinned ? {results:[{item:pinned}]} : await call({ view: 'node', object_id: objectId });
             if (!current())
                 return;
             const node = data.results?.[0]?.item;

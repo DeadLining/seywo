@@ -40,7 +40,7 @@ def test_standard_runner_uses_the_locked_isolated_environment():
     lock = Path(command[command.index('--with-requirements') + 1])
     assert lock == ROOT / 'runtime/requirements.lock'
     assert runner.CWD == ROOT
-    assert command[command.index('python') + 1:] == ['-I', '-m', 'pytest', '-q', '-c',
+    assert command[command.index('python') + 1:] == ['-I', '-X', 'utf8', '-m', 'pytest', '-q', '-c',
         str(ROOT / 'pyproject.toml'), str(ROOT / 'tests')]
     selected = runner.command(['tests/test_watcher.py', '-k', 'retry'])
     assert selected[-3:] == ['tests/test_watcher.py', '-k', 'retry']

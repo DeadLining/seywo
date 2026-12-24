@@ -72,7 +72,7 @@ class CodexTransport:
                        (info['selected_model'] is None and row.get('is_default'))), {})
         efforts = target.get('reasoning_efforts') or []
         if self.reasoning_effort != 'auto':
-            if self.reasoning_effort not in efforts:
+            if self.reasoning_effort != 'none' and self.reasoning_effort not in efforts:
                 return self._failed(started, 'codex_reasoning_unsupported', model_info=info)
             effort = self.reasoning_effort
         else:
@@ -98,6 +98,10 @@ class CodexTransport:
     def complete_compact(self, *, model, instructions, payload, max_output_tokens=768):
         from .compact_model import schema_for
         return self._execute(instructions, payload, schema_for(payload), model=model)
+
+    def complete_progress(self, payload):
+        from .progress_model import PROMPT, SCHEMA
+        return self._execute(PROMPT, payload, SCHEMA, model=self.model)
 
     def probe(self):
         return self._execute(

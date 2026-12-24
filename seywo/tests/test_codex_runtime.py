@@ -23,7 +23,18 @@ def test_host_runtime_precedes_unrelated_path_cli(tmp_path, monkeypatch):
     assert codex_transport.codex_command() == [str(host)]
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='macOS bundle paths')
+def test_missing_host_uses_chatgpt_before_path(monkeypatch):
+    monkeypatch.delenv('CODEX_APP_RUNTIME_CLI_PATH', raising=False)
+    monkeypatch.setattr(runtime_platform.sys, 'platform', 'darwin')
+    monkeypatch.setattr(runtime_platform.shutil, 'which', lambda name: '/old/bin/codex')
+    monkeypatch.setattr(runtime_platform, 'native_codex_candidate', lambda path: [str(path)])
+    assert codex_transport.codex_command() == [
+        '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex']
+
+
 def test_unusable_host_runtime_falls_back_to_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_platform, '_chatgpt_cli', lambda: None)
     monkeypatch.setenv('CODEX_APP_RUNTIME_CLI_PATH', str(tmp_path / 'missing'))
     executable = tmp_path / ('codex.exe' if sys.platform == 'win32' else 'codex')
     executable.write_bytes(b'fixture')
@@ -87,6 +98,21 @@ def test_app_server_probe_uses_selected_reasoning_effort(tmp_path, monkeypatch):
     assert result['model_calls'] == 1
     turn = next(row for row in requests(tmp_path) if row.get('method') == 'turn/start')
     assert turn['params']['effort'] == 'high'
+
+
+def test_explicit_none_disables_reasoning_even_when_catalog_omits_it(tmp_path, monkeypatch):
+    from seywo.codex_transport import CodexTransport
+    from test_codex_transport import configure_fake, requests
+    monkeypatch.setattr(codex_transport, 'list_models', lambda **kw: {'models': [
+        {'model': 'fixture', 'reasoning_efforts': ['low', 'high'], 'default_reasoning_effort': 'low'}],
+        'error': None})
+    (tmp_path / 'config.toml').write_text('model="fixture"\n')
+    command = configure_fake(monkeypatch, tmp_path)
+    result = CodexTransport(command=command, home=tmp_path, reasoning_effort='none').probe()
+    assert result['error'] is None, result
+    assert result['model_info']['reasoning_effort'] == 'none'
+    turn = next(row for row in requests(tmp_path) if row.get('method') == 'turn/start')
+    assert turn['params']['effort'] == 'none'
 
 
 @pytest.mark.parametrize('catalog,error', [

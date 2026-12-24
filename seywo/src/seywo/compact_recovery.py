@@ -198,6 +198,16 @@ def recover_terminal(config, chat, source=None):
             'SELECT c.turn_id,c.byte_end,c.raw_sha256,c.reason,m.transcript,c.ordinal,c.record_no '
             'FROM current_sources c JOIN compact_streams m ON m.segment_id=c.segment_id '
             'WHERE c.chat_id=? ORDER BY c.ordinal DESC,c.record_no DESC LIMIT 1', (chat,)).fetchone()
+        if last and not last['turn_id']:
+            # A compact/unsupported record may itself have no ID even though
+            # this same immutable capture already established its native turn.
+            # Only inherit backwards inside that capture, never across it.
+            previous = store.db.execute(
+                'SELECT turn_id FROM current_sources WHERE chat_id=? AND ordinal=? '
+                'AND record_no<? AND turn_id IS NOT NULL ORDER BY record_no DESC LIMIT 1',
+                (chat, last['ordinal'], last['record_no'])).fetchone()
+            if previous:
+                last = dict(last) | {'turn_id': previous['turn_id']}
     if not last or not last['turn_id'] or last['reason'] == 'unterminated_record':
         return False
     path = Path(last['transcript'])
@@ -222,7 +232,8 @@ def recover_terminal(config, chat, source=None):
             payload = row.get('payload')
             if not isinstance(payload, dict) or payload.get('turn_id') not in (None, last['turn_id']):
                 break
-            if kind == 'event_msg' and payload.get('type') in ('task_complete', 'turn_aborted'):
+            event = payload.get('type')
+            if kind == 'event_msg' and event in ('task_complete', 'turn_aborted'):
                 if not payload.get('turn_id'):
                     break
                 end = TurnEnd(tail.tell(), sha, last['turn_id'], (last['byte_end'], last['raw_sha256']))

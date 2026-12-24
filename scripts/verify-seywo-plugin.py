@@ -159,7 +159,7 @@ def verify(repository=REPOSITORY, *, binary='codex', probe=None):
                          '{"type":"workspace-write"}', 'never'))
                 running = wait_server(request, thread, timeout=240)
                 assert running['runtimeStatus'] == 'connected', running['runtimeStatus']
-                assert len(running['tools']) == 22
+                assert len(running['tools']) == 28
                 hook_inventory = request('hooks/list', {'cwds': [str(workspace)]})
                 plugin_hooks = [hook for entry in hook_inventory['data'] for hook in entry['hooks']
                                 if hook.get('pluginId') == 'seywo@seywo-local']

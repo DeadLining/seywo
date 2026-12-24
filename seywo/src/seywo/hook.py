@@ -77,17 +77,29 @@ def chat_identity(transcript: str, fallback: str) -> str:
     )
 
 
-def resume_context(config_path: Path, chat_id: str) -> str | None:
-    """Build bounded Seywo context for Codex injection events.
-
-    Reads only the selected project's current narrative/resume projection.
-    A missing chat or unpublished narrative is an empty handoff, never an error.
-    """
+def resume_context(config_path: Path, chat_id: str, prompt=None) -> str | None:
+    """Preserve chat-local corrections and supplement with verified project history."""
+    from .recall import handoff
+    local = None
     try:
         with Store(load_config(config_path), read_only=True) as store, snapshot(store):
-            return continuation(store, chat_id, reader=Retrieval(store))['preview']
+            if store.chat_deleted(chat_id):
+                return None
+            reader = Retrieval(store)
+            try:
+                local = continuation(store, chat_id, reader=reader)['preview']
+            except ValueError as exc:
+                if str(exc) != 'unknown_chat_id':
+                    raise
+            # Project retrieval is optional. Give the synchronous hook a deadline.
+            deadline = time.monotonic() + .45
+            store.db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+            try:
+                return handoff(store, local, prompt if isinstance(prompt, str) else None, chat_id)
+            finally:
+                store.db.set_progress_handler(None, 0)
     except (OSError, ValueError, KeyError, sqlite3.Error):
-        return None
+        return local
 
 
 def _spawn_runtime(module, config, *args):
@@ -217,6 +229,13 @@ def recover_current(config, chat_id, transcript, event):
                 diagnostic(config, chat_id, event, 'skipped_deleted')
                 return
             queued = found.get('queued')
+            if not queued and event in {'Stop', 'SessionEnd'}:
+                # Both hosts may end a chat without delivering Stop. Recover a
+                # terminal from the already imported transcript before any
+                # host-authoritative Stop capture. With no transcript payload,
+                # recover_terminal uses that durable source binding instead.
+                from .compact_recovery import recover_terminal
+                queued = recover_terminal(config, chat_id, transcript or None)
             if not queued and event == 'Stop':
                 queued = inbox.resume_turn(config, chat_id, transcript or None)
             if not queued:
@@ -313,7 +332,10 @@ def main() -> int:
         # omit a later compact Hook, while the transcript remains observable.
         _spawn_project_watcher(config)
     if event == 'SessionEnd':
+        # Stop the observer first so only this final shared recovery can queue
+        # work. Mira and native Codex use the same transcript-backed path.
         _stop_watcher(config, chat_id)
+        recover_current(config, chat_id, transcript, event)
         return 0
     if event == 'SessionStart' and transcript:
         _spawn_watcher(config, chat_id, transcript)
@@ -371,7 +393,8 @@ def main() -> int:
         return 0
     if transcript and Path(transcript).is_file():
         recover_current(config, chat_id, transcript, event)
-    context = resume_context(config_path, chat_id)
+    prompt = payload.get("prompt") if event == "UserPromptSubmit" else None
+    context = resume_context(config_path, chat_id, prompt)
     _emit_receipt(config, chat_id, event, context=context)
     return 0
 

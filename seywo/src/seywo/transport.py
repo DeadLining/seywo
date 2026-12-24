@@ -68,7 +68,8 @@ class Transport:
             result["error"] = "provider_status_" + str(payload.get("status"))
         return result
 
-    def _complete_json(self, *, model, instructions, payload, max_output_tokens, schema=None):
+    def _complete_json(self, *, model, instructions, payload, max_output_tokens, schema=None,
+                       schema_name='seywo_compact'):
         body = {
             "model": model or self.model,
             "stream": True,
@@ -80,7 +81,7 @@ class Transport:
             "max_output_tokens": max_output_tokens,
         }
         if schema is not None:
-            body["text"]["format"] = {"type": "json_schema", "name": "seywo_compact", "strict": True, "schema": schema}
+            body["text"]["format"] = {"type": "json_schema", "name": schema_name, "strict": True, "schema": schema}
         expected_model = body["model"]
         started = time.monotonic()
         try:
@@ -113,6 +114,11 @@ class Transport:
             result["finish"] = "error"
             result["error"] = "provider_status_" + str(payload_result.get("status"))
         return result
+
+    def complete_progress(self, payload):
+        from .progress_model import PROMPT, SCHEMA
+        return self._complete_json(model=self.model, instructions=PROMPT, payload=payload,
+                                   max_output_tokens=4096, schema=SCHEMA, schema_name='seywo_progress')
 
     def complete_compact(self, *, model, instructions, payload, max_output_tokens=1200):
         from .compact_model import schema_for

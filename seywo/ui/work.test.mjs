@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {workControls} from './work.js';
+import {progressPage} from './progress.js';
+import {layoutProgressGraph, layoutProgressTree} from './progress-layout.js';
 const {JSDOM} = createRequire(new URL('../../tools/seywo-ui/package.json', import.meta.url))('jsdom');
 const row = (title, time, other={}) => ({title, time, chat_id:'B', group:'done', object_id:title, basis:'助手记录', ...other});
 const recent = {goals:['项目目标'], rows:[row('启动',0,{group:'working'}), ...[1,2,3,4].map(n=>row(`近期${n}`, n)), row('未定日期',null,{object_id:null})]};
@@ -30,8 +32,79 @@ function fixture(){
         if(args.view==='work') return recent;
         throw Error(args.view);
     }});
-    return {root,calls,opened,controls};
+    return {root,calls,opened,controls,el,button};
 }
+test('project separates supporting work, follows original chat evidence and locks a goal', async()=>{
+    const {root,controls,el,button}=fixture(), edits=[], seen=[];
+    const first={id:'a',title:'识别效果',kind:'change',state:'active',lane:'main',detail:'漏判增加',links:[],evidence:[{chat_id:'B',title:'对照实验',object_id:'B1',references:[]}]};
+    const nodes=[first,{...first,id:'b',title:'演示材料',lane:'artifact',links:[{relation:'belongs',to:'a'}]}];
+    const progress={revision:3,goal:'视频识别',chats:2,version:2,previous_version:1,state:'ready',nodes};
+    root.append(progressPage({...recent,progress},controls.workPage(recent),{el,button,showNode:(...a)=>seen.push(a),
+        actions:{editProgress:async a=>edits.push(a)},reload:async()=>{}}));
+    assert.deepEqual([...root.querySelectorAll('.pg-tools button')].map(b=>b.getAttribute('aria-label')),
+        ['编辑项目目标','刷新进度','重新归纳']);
+    assert.equal(root.querySelector('details.pg-group').open,false);
+    assert.equal(root.querySelector('.pg-legacy').open,false);
+    root.querySelector('.pg-source').click(); assert.equal(seen[0][1],'B');
+    root.querySelector('.work-switch button:last-child').click();
+    assert.equal(root.querySelectorAll('.pg-node-secondary').length,0);
+    const fullToggle=root.querySelector('.pg-canvas-tools .pg-secondary-toggle');
+    fullToggle.click();
+    assert.equal(fullToggle.getAttribute('aria-pressed'),'true');
+    const secondaryToggle=root.querySelectorAll('.pg-canvas-tools .pg-secondary-toggle')[1];
+    assert.ok(secondaryToggle);
+    secondaryToggle.click();
+    assert.equal(root.querySelectorAll('.pg-node-secondary').length,1);
+    assert.equal(secondaryToggle.getAttribute('aria-pressed'),'true');
+    const node=root.querySelector('[data-node-id="a"]');
+    assert.ok(node);
+    const plane=root.querySelector('.pg-plane');
+    const before=plane.style.transform;
+    node.click(); assert.equal(node.getAttribute('aria-pressed'),'true');
+    assert.equal(plane.style.transform,before);
+    assert.equal(root.querySelector('.pg-detail').hidden,false);
+    root.querySelector('.pg-detail .pg-source').click(); assert.equal(seen.at(-1)[1],'B');
+    root.querySelector('[aria-label="关闭节点详情"]').click();
+    assert.equal(root.querySelector('.pg-detail').hidden,true);
+    root.querySelector('[aria-label="编辑项目目标"]').click();
+    root.querySelector('.pg-editor textarea').value='新目标'; root.querySelector('.pg-editor button').click(); await wait();
+    assert.deepEqual(edits,[{revision:3,goal:'新目标',action:'lock'}]);
+});
+test('project graph lays out a readable spine and dedicated lanes without overlap',()=>{
+    const nodes=[
+        {id:'goal',title:'训练模型实现视频识别',kind:'goal',state:'active',lane:'main',time:1,links:[],detail:''},
+        {id:'phase-a',title:'数据与基线',kind:'phase',state:'done',lane:'main',time:2,links:[],detail:''},
+        {id:'phase-b',title:'模型优化',kind:'phase',state:'active',lane:'main',time:3,links:[],detail:''},
+        {id:'eval',title:'完成对照评测',kind:'evaluation',state:'done',lane:'main',time:4,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'issue',title:'误报仍然偏高',kind:'issue',state:'active',lane:'main',time:5,links:[{relation:'finds',to:'phase-b'}],detail:''},
+        {id:'next',title:'补充困难样本',kind:'direction',state:'pending',lane:'main',time:6,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'branch',title:'放弃旧采样策略',kind:'decision',state:'rejected',lane:'branch',time:7,links:[{relation:'refutes',to:'phase-b'}],detail:''},
+    ];
+    nodes.push({...nodes[3],id:'eval-2'}, {...nodes[3],id:'eval-3'}, {...nodes[3],id:'artifact',lane:'artifact'});
+    for (const narrow of [false,true]) {
+    const graph=layoutProgressGraph(nodes,{narrow}), items=graph.nodes;
+    assert.deepEqual(graph.mainline,['goal','phase-a','phase-b']);
+    const byId=new Map(items.map(b=>[b.node.id,b]));
+    assert.equal(byId.has('artifact'),false);
+    assert.ok(items.every(b=>[b.x,b.y,b.w,b.h].every(Number.isFinite)));
+    assert.ok(narrow ? byId.get('phase-a').y < byId.get('phase-b').y : byId.get('phase-a').x < byId.get('phase-b').x);
+    assert.ok(byId.get('branch').y > byId.get('next').y);
+    for (let i=0;i<items.length;i++) for (let j=i+1;j<items.length;j++) {
+        const a=items[i],b=items[j];
+        assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y,
+            `${a.node.id} overlaps ${b.node.id}`);
+    }
+    assert.equal(graph.edges.filter(e=>e.spine).length,2);
+    assert.ok(graph.edges.some(e=>e.from==='eval' && e.to==='phase-b' && e.relation==='belongs'));
+    for (const {d,from,to} of graph.edges) {
+        const coords=d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+        const onBorder=(b,x,y)=>((x===b.x || x===b.x+b.w) && y>=b.y && y<=b.y+b.h)
+            || ((y===b.y || y===b.y+b.h) && x>=b.x && x<=b.x+b.w);
+        assert.ok(onBorder(byId.get(from),...coords.slice(0,2)));
+        assert.ok(onBorder(byId.get(to),...coords.slice(-2)));
+    }
+    }
+});
 test('current work has three latest completed rows, owner-scoped drawer, and lazy dated history', async()=>{
     const {root,calls,opened,controls}=fixture(); root.append(controls.workPage(recent));
     assert.deepEqual([...root.querySelectorAll('.sec-title')].slice(0,2).map(n=>n.textContent),['正在做','已完成']);
@@ -77,4 +150,86 @@ test('drawer displays only verbatim shared preview',async()=>{
     const {root,controls}=fixture(); const drawer=controls.memoryDrawer({goals:[{title:'过期文本'}]});root.append(drawer);drawer.open=true; await wait();
     [...drawer.querySelectorAll('button')].find(b=>b.textContent.includes('预览')).click();
     assert.equal(root.querySelector('textarea').value,'后端正文\n逐字一致');
+});
+test('graph keeps a phase lane and excludes non-main work from phase result columns',()=>{
+    const nodes=[
+        {id:'goal',title:'目标',kind:'goal',state:'active',lane:'main',time:1,links:[],detail:''},
+        {id:'phase-a',title:'阶段一',kind:'phase',state:'done',lane:'main',time:2,links:[],detail:''},
+        {id:'phase-b',title:'阶段二',kind:'phase',state:'active',lane:'main',time:3,links:[],detail:''},
+        {id:'support-phase',title:'独立核查',kind:'phase',state:'active',lane:'support',time:4,links:[],detail:''},
+        {id:'main-change',title:'主线改动',kind:'change',state:'done',lane:'main',time:5,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'moved-support',title:'支撑核查',kind:'issue',state:'active',lane:'support',time:6,links:[],detail:''},
+    ];
+    const graph=layoutProgressGraph(nodes,{narrow:false,secondary:false}), byId=new Map(graph.nodes.map(b=>[b.node.id,b]));
+    assert.deepEqual(graph.mainline,['goal','phase-a','phase-b']);
+    assert.equal(byId.has('support-phase'),false);
+    assert.deepEqual([...new Set(graph.nodes.filter(b=>b.lane==='phase').map(b=>b.node.id))].sort(),
+        ['phase-a','phase-b']);
+    assert.equal(byId.get('main-change').lane,'core');
+    assert.equal(graph.nodes.some(b=>b.node.id==='moved-support'),false);
+});
+
+
+test('default project tree stays compact and keeps the complete graph expandable',()=>{
+    const nodes=[
+        {id:'goal',title:'训练模型实现视频识别',kind:'goal',state:'active',lane:'main',time:1,links:[],detail:''},
+        {id:'phase-a',title:'数据与基线',kind:'phase',state:'done',lane:'main',time:2,links:[{relation:'belongs',to:'goal'}],detail:''},
+        {id:'phase-b',title:'模型优化',kind:'phase',state:'active',lane:'main',time:3,links:[{relation:'belongs',to:'goal'}],detail:''},
+        {id:'eval',title:'完成对照评测',kind:'evaluation',state:'active',lane:'main',time:4,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'issue',title:'误报仍然偏高',kind:'issue',state:'active',lane:'main',time:5,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'next',title:'补充困难样本',kind:'direction',state:'pending',lane:'main',time:6,links:[{relation:'belongs',to:'phase-b'}],detail:''},
+        {id:'branch',title:'放弃旧采样策略',kind:'decision',state:'rejected',lane:'branch',time:7,links:[{relation:'refutes',to:'phase-b'}],detail:''},
+    ];
+    for (const narrow of [false,true]) {
+        const tree=layoutProgressTree(nodes,{title:'训练模型实现视频识别',narrow});
+        assert.equal(tree.tree,true);
+        assert.ok(tree.nodes.length>=3 && tree.nodes.length<=4, `tree has ${tree.nodes.length} nodes`);
+        assert.equal(tree.nodes[0].node.id,'goal');
+        assert.equal(new Set(tree.nodes.map(b=>b.node.id)).size,tree.nodes.length);
+        assert.ok(tree.nodes.every(b=>[b.x,b.y,b.w,b.h].every(Number.isFinite)));
+        for (const edge of tree.edges) {
+            assert.ok(tree.nodes.some(b=>b.node.id===edge.from));
+            assert.ok(tree.nodes.some(b=>b.node.id===edge.to));
+            assert.match(edge.d,/^M /);
+        }
+        const branchItems=tree.nodes.filter(b=>b.role==='branch');
+        assert.equal(branchItems.length,2);
+        for (let i=0;i<tree.nodes.length;i++) for (let j=i+1;j<tree.nodes.length;j++) {
+            const a=tree.nodes[i],b=tree.nodes[j];
+            assert.ok(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y,
+                `${a.node.id} overlaps ${b.node.id}`);
+        }
+    }
+    const full=layoutProgressGraph(nodes,{narrow:false,secondary:false});
+    assert.ok(full.nodes.length>3);
+});
+
+test('goal, dated events and phase filter share the same evidence and file links',()=>{
+    const {root,controls,el,button}=fixture(), files=[];
+    const base={kind:'phase',state:'active',lane:'main',links:[],time:midnight(0)};
+    const file={name:'result.md',chat_id:'A',id:'file'};
+    const nodes=[{...base,id:'p',title:'记录与恢复'}, {...base,id:'q',title:'项目归纳'},
+        {...base,id:'issue',kind:'issue',title:'缺失记录',links:[{relation:'belongs',to:'p'}]},
+        {...base,id:'report',kind:'artifact',lane:'artifact',title:'核验报告',files:[file],
+            links:[{relation:'documents',to:'issue'}]},
+        {...base,id:'other',kind:'decision',title:'未定日期',time:null,links:[]}];
+    root.append(progressPage({...recent,progress:{nodes,goal:'开发项目记忆插件',state:'ready',chats:2}},
+        controls.workPage(recent),{el,button,actions:{},showFile:f=>files.push(f)}));
+    const page=root.querySelector('.progress-page');
+    assert.equal(page.dataset.view,'overview');
+    const phase=page.querySelector('.pg-group');
+    assert.match(phase.textContent,/1 待解决.*1 文件/);
+    assert.match(phase.querySelector(".pg-entry").textContent,/处理记录.*核验报告/);
+    assert.doesNotMatch(phase.textContent,/未定日期/);
+    phase.querySelector('.pg-file').click();
+    assert.deepEqual(files,[file]);
+    page.querySelector('.pg-status-list .pg-jump').click();
+    assert.equal(phase.open,true);
+    const [,time,tree]=page.querySelectorAll(':scope > .work-switch button');
+    time.click(); assert.equal(page.dataset.view,'timeline');
+    assert.match(page.querySelector('.pg-timeline').textContent,/时间未记录/);
+    tree.click(); const select=page.querySelector('.pg-filter');
+    select.value='p'; select.onchange();
+    assert.ok(page.querySelector('[data-node-id="report"]'));
+    assert.equal(page.querySelector('[data-node-id="q"]'),null);
 });

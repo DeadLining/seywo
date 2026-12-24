@@ -244,6 +244,24 @@ def register_panel(server, resolve_config, initialize_bound):
 
     @server.tool(annotations=app_only_write, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
+    async def seywo_edit_progress(revision: int, action: Literal['lock','unlock','rebuild','retry','rollback'], goal: str = '') -> str:
+        """Apply a panel user action at the displayed project revision."""
+        from .progress import edit
+        from .hook import _spawn_runtime, _spawn_project_watcher
+        path = await resolve_config(server.get_context())
+        config = load_config(path)
+        with Store(config) as store:
+            result = edit(store, revision, action, goal)
+        if action != 'rollback':
+            _spawn_project_watcher(config)
+            try:
+                _spawn_runtime('seywo.progress', path)
+            except OSError:
+                result['queued'] = True
+        return serialize(result)
+
+    @server.tool(annotations=app_only_write, structured_output=False,
+                 meta={'ui': {'visibility': ['app']}})
     async def seywo_toggle_queue(chat_id: str, item_id: str, resolved: bool,
                                  base_version: int, override_revision: int) -> str:
         """Save one explicit queue checkmark at the user's displayed chat revision."""
@@ -289,6 +307,9 @@ def register_panel(server, resolve_config, initialize_bound):
             elif view in {'work', 'work_history'}:
                 from .panel_work import work_view
                 result = work_view(store, chat_id, history=view == 'work_history')
+                if view == 'work' and chat_id is None:
+                    from .progress import view as progress_view
+                    result['progress'] = progress_view(store, include_requests=True)
             elif view == 'continuation':
                 from .panel_work import continuation
                 if not chat_id:

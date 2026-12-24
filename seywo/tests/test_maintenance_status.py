@@ -285,3 +285,18 @@ def test_completion_waits_for_success_and_retries_unflushed_audience(config):
         assert notices == dict.fromkeys(('user', 'agent'), 'Seywo 整理完成，对话主线已更新。')
     with completion_delivery(config, chat, agent=True) as notices:
         assert not notices
+
+
+@pytest.mark.parametrize('changed', [True, False])
+def test_worker_schedules_project_update_without_watcher(config, monkeypatch, changed):
+    from seywo import maintain, chat_deletion, progress, hook
+    monkeypatch.setattr(maintain, 'run_chat', lambda *_: dict(state='done', changed=changed))
+    monkeypatch.setattr(chat_deletion, 'available', lambda *_: False)
+    monkeypatch.setattr(progress, 'due', lambda _: True)
+    spawn = Mock()
+    monkeypatch.setattr(hook, '_spawn_runtime', spawn)
+    assert maintain.main(['--config', config['_path'], '--chat', 'chat']) == 0
+    if changed:
+        spawn.assert_called_once_with('seywo.progress', Path(config['_path']))
+    else:
+        spawn.assert_not_called()

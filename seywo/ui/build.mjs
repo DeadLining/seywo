@@ -7,7 +7,7 @@ const shell = await readFile(new URL('./shell.html', import.meta.url), 'utf8');
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 await writeFile(new URL('./panel.html', import.meta.url), shell.replace('/*SEYWO_BUNDLE*/', () => js));
 console.log(`Packaged Seywo UI: ${Buffer.byteLength(js)} JavaScript bytes`);
-const licenses = ['@modelcontextprotocol/ext-apps', '@modelcontextprotocol/client', '@modelcontextprotocol/core', 'zod', 'marked'];
+const licenses = ['@modelcontextprotocol/ext-apps', '@modelcontextprotocol/client', '@modelcontextprotocol/core', 'zod', 'marked', 'lucide'];
 let notices = 'Seywo UI third-party notices\n\nThe panel bundles the following third-party packages.\n';
 for (const name of licenses) {
     const dir = new URL(`../../tools/seywo-ui/node_modules/${name}/`, import.meta.url);

@@ -164,6 +164,11 @@ def main(argv=None):
         return 0
     try:
         report = run_chat(config, args.chat)
+        # PanelOpen can publish without a live project watcher. Schedule
+        # after releasing chat locks, using the watcher's normal due checks.
+        if report.get('changed'):
+            from .watcher import _project_tick
+            _project_tick(config)
         from .chat_deletion import available, catalog_home, reconcile
         home = catalog_home()
         if available(home):
