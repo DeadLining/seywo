@@ -286,7 +286,7 @@ def test_failed_install_can_retry_and_concurrent_starts_share_one_cache(tmp_path
             lease.close()
 
 
-def test_hook_starts_isolated_worker_without_sdk_or_model(tmp_path):
+def test_hook_starts_isolated_worker_without_sdk_or_model(tmp_path, monkeypatch):
     import time
     from seywo.config import initialize
     root = fixture_bundle(tmp_path)
@@ -302,6 +302,9 @@ def test_hook_starts_isolated_worker_without_sdk_or_model(tmp_path):
           'content': [{'type': 'input_text', 'text': '等待回答的用户目标'}]}},
     ]) + '\n')
     home = tmp_path / 'codex home'
+    from seywo import chat_settings, settings
+    monkeypatch.setattr(settings, 'settings_home', lambda: home / 'seywo')
+    chat_settings.save(config, 'cold-hook', 'start')
     env = {**os.environ, 'SEYWO_CODEX_RUNTIME': str(root), 'CODEX_HOME': str(home),
            'PYTHONHOME': str(tmp_path / 'invalid-python'),
            'PYTHONPATH': str(tmp_path / 'invalid-packages')}

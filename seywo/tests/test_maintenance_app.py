@@ -112,3 +112,40 @@ def test_upgrade_retry_uses_existing_compact_failure_ledger(project, monkeypatch
     assert result['state'] == 'failed' and result['retryable']
     monkeypatch.setattr('seywo.hook.spawn', lambda *a: True)
     assert call(server, 'seywo_retry_maintenance', chat_id='chat')['accepted']
+
+
+def test_chat_model_and_opt_in_are_independent(project, monkeypatch):
+    from seywo import hook, chat_settings, maintain
+    config, server = project
+    launches = []
+    monkeypatch.setattr(hook, '_spawn_runtime', lambda *a: launches.append(a))
+    monkeypatch.setattr('seywo.plugin_ui.host_thread_id', lambda *_: 'new-chat')
+    monkeypatch.setattr('seywo.plugin_context.host_transcript', lambda *_: None)
+    def act(chat, action, model=''):
+        return call(server, 'seywo_retry_maintenance', chat_id=chat, action=action,
+                    model=model)['maintenance']['chat_settings']
+    assert not call(server, 'seywo_panel_data', view='maintenance', chat_id='chat')['chat_settings']['enabled']
+    assert not hook.spawn(Path(config['_path']), 'chat')
+    assert not act('chat', 'model', 'small')['enabled']
+    assert not act('new-chat', 'model', 'large')['enabled']
+    assert not launches
+    assert not act('chat', 'start')['enabled']
+    assert not launches
+    assert act('chat', 'backfill')['enabled']
+    assert act('chat', 'start')['enabled']
+    assert len(launches)==1
+    assert not chat_settings.enabled(config,'new-chat')
+    assert act('new-chat','start')['model']=='large'
+    models=[]
+    monkeypatch.setattr(maintain, 'CodexTransport', lambda **kw: models.append(kw['model']))
+    monkeypatch.setattr('seywo.compact_pipeline.run_compact', lambda *args: {})
+    for chat in ('chat','new-chat'):
+        maintain._run_chat(dict(config, _automatic=True), chat)
+    assert models==['small','large']
+    assert not act('chat','stop')['enabled']
+    assert not hook.spawn(Path(config['_path']), 'chat')
+    assert maintain._run_chat(dict(config, _automatic=True), 'chat')['state']=='stopped'
+    assert chat_settings.enabled(config,'new-chat')
+    assert act('chat','model')['model']==''
+    assert len(launches)==2
+    assert not chat_settings.enabled(Path(config['_path']).parent/'second/config.json','new-chat')

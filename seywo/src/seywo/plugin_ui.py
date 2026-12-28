@@ -14,7 +14,7 @@ from .project_scope import project_label
 from .plugin_context import current_chat, host_thread_id, catalog_home
 from .retrieval import Retrieval, serialize, snapshot
 from .settings import provider_status, read_provider, save_provider, use_codex, validate_endpoint
-from . import artifacts, token_usage
+from . import artifacts, token_usage, chat_settings
 from .transport import Transport
 from .codex_transport import CodexTransport, DEFAULT_MODEL, model_selection
 from .codex_runtime import (list_models as list_codex_models, error_message,
@@ -216,19 +216,25 @@ def register_panel(server, resolve_config, initialize_bound):
 
     @server.tool(annotations=app_only_write, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
-    async def seywo_retry_maintenance(chat_id: str | None = None) -> str:
-        """Explicit app retry for this project's selected chat. Schedules a worker.
-
-        Reuses durable source boundaries and existing progress; never imports a
-        different chat, clears a published mainline or calls a model in this MCP
-        request. Repeated clicks while queued/running do not schedule more work.
-        """
+    async def seywo_retry_maintenance(chat_id: str | None = None,
+                                      action: Literal['retry','start','backfill','future','stop','model'] = 'retry',
+                                      model: str = '') -> str:
+        """App controls for the selected human chat. Saving a model never starts work."""
         from .maintenance_control import retry
         path = await resolve_config(server.get_context())
         config = load_config(path)
         with Store(config, read_only=True) as store:
             selected = maintenance_chat(store, chat_id)
-        return serialize(await asyncio.to_thread(retry, config, selected))
+        if action == 'retry':
+            result = await asyncio.to_thread(retry, config, selected)
+        else:
+            from .maintenance_control import configure
+            from .plugin_context import host_transcript
+            source = host_transcript(server.get_context()) if selected == host_thread_id(server.get_context()) else None
+            result = await asyncio.to_thread(configure, config, selected, action, model, source)
+        if action != 'retry' or chat_settings.enabled(config, selected):
+            result['maintenance'] = chat_settings.panel_status(config, selected, result['maintenance'])
+        return serialize(result)
 
     @server.tool(annotations=app_only_write, structured_output=False,
                  meta={'ui': {'visibility': ['app']}})
@@ -317,7 +323,8 @@ def register_panel(server, resolve_config, initialize_bound):
                 result = continuation(store, chat_id)
             elif view == 'maintenance':
                 from .maintenance_status import read
-                result = read(store.config, maintenance_chat(store, chat_id), db=store.db)
+                selected = maintenance_chat(store, chat_id)
+                result = chat_settings.panel_status(store.config, selected, read(store.config, selected, db=store.db))
             elif view == 'chats':
                 result = panel.chats(offset=offset, limit=limit)
                 identity, default = current_chat(store, server.get_context())

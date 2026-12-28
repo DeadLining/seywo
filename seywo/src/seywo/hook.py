@@ -119,9 +119,13 @@ def _spawn_runtime(module, config, *args):
     )
 
 
-def spawn(config: Path, chat_id: str) -> bool:
+def spawn(config: Path, chat_id: str, once=False) -> bool:
+    from .chat_settings import enabled
+    if not once and not enabled(config, chat_id):
+        maintenance_status.safe_record(config, chat_id, 'idle')
+        return False
     try:
-        _spawn_runtime('seywo.maintain', config, '--chat', chat_id)
+        _spawn_runtime('seywo.maintain', config, '--chat', chat_id, *(['--once'] if once else []))
         return True
     except OSError:
         maintenance_status.safe_record(config, chat_id, 'failed', error_code='worker_start_failed')

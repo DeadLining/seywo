@@ -6,6 +6,10 @@ Seywo 的 MCP 是 Codex 使用历史记录的入口。插件模式会根据当�
 
 `seywo_project_overview` 查看主线，`seywo_project_timeline` 查看阶段和里程碑，`seywo_project_evolution` 查看完整关系，`seywo_project_decisions` 查看决策。以上结果的 `id` 可传给 `seywo_project_evidence(node_id=...)`，再按返回的 chat/event/snapshot 和 start/end 通过 `seywo_read_source` 核验原文。均支持 `offset`、`limit` 和 `max_bytes`。
 
+`seywo_project_overview` 的 `current_focus` 和 `recent_progress` 与面板默认展示的顺序一致，各最多三项。工作目标独立于锁定的项目目标。当前重点优先展示近期明确指定的目标，其次是近期有实质变化的目标，再考虑阻塞和待验证状态。近期按项目最新明确重点或业务变化往前 14 天计算。未识别工作目标时回退到有依据的主线事项。最近进展按业务证据日期排序，同日优先重要决策、能力变化、问题解决和实测结果。
+
+`state=done` 可以仅表示决策已作出，效果请看 `verification_status`。工作目标和进展的 `id` 都能查询证据。新版归纳结构为 `schema_version=2`，旧记录保持可读。升级不会主动重建，手动重新归纳会产生模型用量。重建失败时，未被撤回的已发布版本仍可读取。
+
 `state` 区分 `empty`、`pending`、`failed` 和 `ready`。`version` 为已发布项目版本，`revision` 为编辑冲突检查用的内部修订号。`goal` 仅指用户锁定值；模型归纳的目标是候选节点。来源被撤回后相关版本不可再用。`seywo_edit_progress` 仅面板可见，不能通过 Agent 隐式锁定用户目标。
 
 ## 工具
@@ -38,7 +42,7 @@ codex plugin marketplace add https://github.com/DeadLining/seywo.git
 codex plugin add seywo@seywo-local
 ```
 
-安装或更新后重新连接 Codex MCP。插件全局安装一次后，每个项目首次打开 Seywo 面板时自动按需初始化，无需输入“启用 Seywo”。`seywo_open` 只初始化当前 Chat 明确绑定的项目根目录，创建 `.seywo/.gitignore`、配置和空索引数据库并启用项目 Hook；已有配置、project_id 和数据库保持不变；模型来源、模型、思考强度与 provider 凭据统一保存在当前用户的 Seywo 设置中，不写入项目配置。初始化不导入历史、不调用模型、不扫描磁盘或读取其他项目。项目不明确时显示项目选择器，`seywo_select_project` 仍只绑定而不写入；选择后面板自动打开并初始化。失败显示原因并提供重试，成功后继续加载当前 Chat。打开面板会核实当前 Chat 的 transcript，并为已完成的原生压缩安排后台整理，包括首次启用前的压缩。`seywo_initialize_project` 保留原有调用参数，供显式初始化使用。
+安装或更新后重新连接 Codex MCP。插件全局安装一次后，每个项目首次打开 Seywo 面板时自动按需初始化，无需输入“启用 Seywo”。`seywo_open` 只初始化当前 Chat 明确绑定的项目根目录，创建 `.seywo/.gitignore`、配置和空索引数据库并启用项目 Hook；已有配置、project_id 和数据库保持不变；模型来源、模型、思考强度与 provider 凭据统一保存在当前用户的 Seywo 设置中，不写入项目配置。初始化不导入历史、不调用模型、不扫描磁盘或读取其他项目。项目不明确时显示项目选择器，`seywo_select_project` 仍只绑定而不写入；选择后面板自动打开并初始化。失败显示原因并提供重试，成功后继续加载当前 Chat。打开面板会核实当前 Chat 的 transcript，仅在该会话已开启整理时安排后台整理。`seywo_initialize_project` 保留原有调用参数，供显式初始化使用。
 
 主检出目录使用本地 `.git` 目录时，经过 Git 注册关系验证的 linked worktree 与主检出目录共用项目记忆。切换 worktree 不改变 Chat 的项目归属；项目已启用且 Hook 已获信任后，compact 不需要打开面板即可触发。独立仓库与显式初始化的子项目保持隔离。旧版在 worktree 根目录另建的索引不会迁移、合并或删除，可通过独立 CLI 的 `--config` 显式读取。
 
@@ -71,7 +75,9 @@ seywo/bin/seywo --config "/absolute/project/.seywo/config.json" mcp
 正在整理、完成、尚未完成、失败、受阻或中断；失败时保留已有主线。状态读取和轮询
 不调用模型。`seywo_status` 的分页 Chat 结果也包含凝练的 `maintenance` 状态，供 Codex 判断。
 
-新增的 `seywo_retry_maintenance(chat_id=...)` 仅向 App 暴露，用于用户点击重试。
+`seywo_retry_maintenance` 仅向 App 暴露。`action=start` 遇到积压时返回 `choice_required=true`，保持关闭，不调模型。用户可选 `backfill` 补齐待整理记录或 `future` 从当前记录之后开始。取消无需请求。`stop` 保留已发布的结果，`model` 仅更新该会话模型。
+
+默认操作 `retry` 用于用户点击重试。
 它复用已保存的边界、原始来源和进度，调度既有后台任务并立即返回；重试中的实际整理
 仍按原模型配置和调用预算执行。同一 Chat 等待或运行期间重复点击不重复调度。
 它仍是 App-only 操作，不改变九个历史工具的读写边界；项目进度的五个只读查询工具单独面向 Agent，并不会写入项目。

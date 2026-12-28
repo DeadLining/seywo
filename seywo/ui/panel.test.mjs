@@ -1139,3 +1139,94 @@ test('artifact tab scopes reads, previews text safely, and removes from the sele
     assert.deepEqual(edits,[{action:'remove_project', object_id:'file',chat_id:'chat-a'}]);
     f.dom.window.close();
 });
+
+test('per-chat model editing never starts work and switching chats preserves choices',async()=>{
+    const f=fixture(), prefs=new Map(), calls=[];
+    const status=chat_id=>({chat_id,state:'idle',chat_settings:prefs.get(chat_id)||{enabled:false,model:'',effective_model:'default-model'}});
+    const call=async a=>a.view==='maintenance'?status(a.chat_id):f.call(a);
+    const panel=await mountPanel(f.root,call,{chat_id:'chat-a'},{
+        modelStatus:async()=>({backend:'codex'}),modelList:async()=>({models:[{model:'small'}]}),
+        chatSettings:async({chat_id,action,model})=>{
+            calls.push([chat_id,action]);
+            const saved={...status(chat_id).chat_settings};
+            if(action==='model') saved.model=saved.effective_model=model;
+            else saved.enabled=action==='start';
+            prefs.set(chat_id,saved);
+            return {maintenance:status(chat_id)};
+        },
+    });
+    const bar=f.root.querySelector('.chat-settings');
+    assert.equal(bar.hidden,false);
+    assert.equal(calls.length,0);
+    bar.querySelector('.chat-model').click(); await tick();
+    assert.equal(bar.querySelector('option').value,'small');
+    bar.querySelector('input').value='small';
+    bar.querySelector('.chat-editor button').click(); await tick();
+    assert.match(bar.textContent,/已关闭.*small/);
+    bar.querySelector('button').click(); await tick();
+    assert.match(bar.textContent,/关闭整理/);
+    await panel.selectChat('chat-b');
+    assert.match(bar.textContent,/已关闭.*default-model/);
+    await panel.selectChat('chat-a');
+    assert.match(bar.textContent,/已开启.*small/);
+    bar.querySelector('button').click(); await tick();
+    const result=()=>f.root.querySelector('[data-content]');
+    assert.match(result().textContent,/完成插件安装/);
+    await panel.refresh();
+    assert.match(bar.textContent,/整理已关闭/);
+    assert.match(result().textContent,/完成插件安装/);
+    await panel.selectChat('chat-b');
+    await panel.selectChat('chat-a');
+    assert.match(result().textContent,/完成插件安装/);
+    result().querySelector('[data-node]').click(); await tick();
+    assert.match(f.root.textContent,/原始对话证据/);
+    assert.deepEqual(calls,[['chat-a','model'],['chat-a','start'],['chat-a','stop']]);
+});
+
+test('stop still reads a result published before the next status poll',async()=>{
+    const f=fixture();
+    let version=7;
+    const status=()=>({state:'idle',chat_id:'chat-a',published_version:version,chat_settings:{enabled:version===7}});
+    await mountPanel(f.root,async args=>{
+        if (args.view==='maintenance') return status();
+        if (args.view==='mainline') return {...narrative,version,phases:[{id:'p', title:'已归纳第'+version+'版'}]};
+        return f.call(args);
+    },{chat_id:'chat-a'},{chatSettings:async()=>{version=8;return {maintenance:status()};}});
+    f.root.querySelector('.chat-toggle').click();await tick();
+    assert.match(f.root.querySelector('[data-content]').textContent,/已归纳第8版/);
+    assert.match(f.root.querySelector('.chat-settings').textContent,/整理已关闭/);
+});
+
+test('restart waits for a scope, allows cancellation and keeps the previous result',async()=>{
+    const f=fixture(), calls=[];
+    let enabled=false;
+    const status=chat_id=>({state:'idle',chat_id,chat_settings:{enabled}});
+    const panel=await mountPanel(f.root,async a=>a.view==='maintenance'?status(a.chat_id):f.call(a),
+        {chat_id:'chat-a'},{chatSettings:async({action,chat_id})=>{
+            calls.push(action);
+            enabled=['future','backfill'].includes(action);
+            return {maintenance:status(chat_id),choice_required:action==='start'};
+        }});
+    const get=s=>f.root.querySelector('.chat-'+s);
+    const click=async s=>{get(s).click();await tick();};
+    await click('toggle');
+    assert.equal(get('scope').tagName,'DIALOG');
+    assert.equal(get('scope').open,true);
+    assert.equal(get('toggle').hidden,false);
+    await click('cancel');
+    assert.equal(get('scope').open,false);
+    assert.deepEqual(calls,['start']);
+    await click('toggle');
+    await panel.selectChat('chat-b');
+    assert.equal(get('scope').open,false);
+    await panel.selectChat('chat-a');
+    for (const action of ['future','backfill']) {
+        await click('toggle');
+        await click(action);
+        assert.equal(calls.at(-1),action);
+        assert.equal(get('toggle').textContent,'关闭整理');
+        assert.equal(get('scope').open,false);
+        await click('toggle');
+        assert.match(f.root.querySelector('[data-content]').textContent,/完成插件安装/);
+    }
+});

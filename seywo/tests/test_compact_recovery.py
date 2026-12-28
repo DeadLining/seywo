@@ -39,6 +39,8 @@ def fixture(tmp_path, monkeypatch):
 
 def test_stop_captures_through_40_including_older_dialogue_and_publishes_once(tmp_path, monkeypatch):
     config, transport, source, event = fixture(tmp_path, monkeypatch)
+    from seywo.chat_settings import save
+    save(config, 'live-chat', 'start')
     assert run(monkeypatch, event, expected_output=RECEIVED)
     queued = inbox.pending(config)
     assert [r['window_id'] for r in queued] == ['window-40']
@@ -106,6 +108,8 @@ def test_recover_terminal_without_turn_id_rejects_next_turn(tmp_path, monkeypatc
 def test_session_end_recovers_saved_source_without_transcript_payload(tmp_path, monkeypatch):
     from seywo import chat_deletion
     config, transport, source, event = fixture(tmp_path, monkeypatch)
+    from seywo.chat_settings import save
+    save(config, 'live-chat', 'start')
     rows = [json.loads(line) for line in source.read_text().splitlines()]
     rows[-3:] = [rows[-1]]
     write_source(tmp_path, rows)
@@ -277,6 +281,8 @@ def test_rotation_truncation_partial_tail_and_upgrade_epoch(tmp_path, monkeypatc
 
 def test_precompact_before_window_id_freezes_and_post_is_semantic_noop(tmp_path, monkeypatch):
     config, transport, source, event = fixture(tmp_path, monkeypatch)
+    from seywo.chat_settings import save
+    save(config, 'live-chat', 'start')
     before, last = source.read_bytes().rsplit(b'\n', 2)[:2]
     source.write_bytes(before + b'\n')
     assert run(monkeypatch, {**event, 'hook_event_name': 'PreCompact'})

@@ -59,7 +59,7 @@ def create_server(config_path: Path | None = None, *, config_resolver=None):
 
     @server.tool(annotations=read, structured_output=False)
     async def seywo_project_overview(offset: int = 0, limit: int = 12, max_bytes: int = 8192) -> str:
-        """Read the locked goal, synthesized mainline, issues and directions. Check state and evidence."""
+        """Read the locked goal, current_focus, recent_progress and mainline. Use each id with seywo_project_evidence."""
         return await project('overview', offset, limit, max_bytes)
 
     @server.tool(annotations=read, structured_output=False)

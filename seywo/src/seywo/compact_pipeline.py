@@ -569,6 +569,10 @@ def _run_compact(config, chat_id, state, state_path, transport, report):
                 artifact_prompt = artifacts.PROMPT if files else ""
                 prompt = instructions() + artifact_prompt
                 for attempt in range(MAX_REPAIRS + 1):
+                    if config.get('_automatic'):
+                        from .chat_settings import enabled
+                        if not enabled(config, chat_id):
+                            return dict(report, state='stopped', calls=calls)
                     result = transport.complete_compact(model=transport.model, instructions=prompt, payload=payload, max_output_tokens=MAX_OUTPUT_TOKENS)
                     record_usage(store.db, chat_id, result)
                     submitted = result.get("model_calls", 1)

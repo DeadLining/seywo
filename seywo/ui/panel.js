@@ -1,3 +1,4 @@
+import {chatSettings} from './chat-settings.js';
 import {evidenceMarkdown} from '../../tools/seywo-ui/evidence-markdown.js';
 import {artifactControls} from './artifacts.js';
 import {chrome} from './chrome.js';
@@ -49,6 +50,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         work.dismiss(); artifacts.dismiss();
         exportButton.hidden = tab === 'artifacts';
         state.tab = tab;
+        if (tab!=='chat') controls.render('',null);
         dismissReaders();
         setTab(tab);
         if (chatSwitcher.open) chatSwitcher.close();
@@ -57,15 +59,16 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         clearNotice(); empty('正在读取项目进展…');
         return loadWork();
     }
+    const goalDisclosure = new Map();
     async function loadWork() {
         const token = ++state.epoch;
         try {
             const data = await call({view:'work'});
             if (token !== state.epoch) return;
             const legacy = work.workPage(data);
-            const page = data.progress ? progressPage(data, legacy, {el, button, showNode, showFile:artifacts.details, actions, reload:loadWork}) : legacy;
+            const page = data.progress ? progressPage(data, legacy, {el, button, showNode, goalDisclosure, showFile:artifacts.details, actions, reload:loadWork}) : legacy;
             content.replaceChildren(page);
-            root.querySelector('[data-work-count]').textContent = String(data.progress?.nodes.length ?? data.rows.length);
+            root.querySelector('[data-work-count]').textContent = String(data.progress?.work_goals?.length || data.progress?.nodes.length || data.rows.length);
             clearNotice();
         } catch { if (token === state.epoch) error(loadWork); }
     }
@@ -79,6 +82,8 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     function error(retry) { notice.replaceChildren(el('p', '暂时无法读取这部分记录。你可以重试。')); const b = button('重试', retry); b.dataset.retry = ''; notice.append(b); }
     // Maintenance has its own lifecycle: a failed update must never replace a published view.
     const maintenanceBox = root.querySelector('[data-maintenance]');
+    const controls=chatSettings({el,button,actions,submit:configureChat});
+    maintenanceBox.before(controls.bar,controls.scope);
     const maintenanceLabels = {idle: '暂时无需整理', queued: '等待整理', running: '正在整理', done: '整理完成', partial: '整理部分完成', failed: '整理失败', blocked: '整理暂受阻', interrupted: '整理已中断', disabled: '自动整理已停用'};
     let maintenanceTarget = '', maintenanceStatus = null, maintenanceGeneration = 0, maintenanceRead = 0;
     let maintenanceTimer, maintenanceUntil = 0, maintenanceSubmitting = false, maintenanceProblem = '';
@@ -94,6 +99,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         maintenanceTarget = ''; maintenanceStatus = null; maintenanceSubmitting = false;
         maintenanceProblem = ''; maintenanceUntil = 0; maintenanceCompletionReloaded = false;
         root.querySelector('[data-sync]').textContent = '';
+        controls.render('',null);
         maintenanceBox.hidden = true; maintenanceBox.replaceChildren();
         maintenanceBox.removeAttribute('aria-busy');
     }
@@ -105,9 +111,32 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             empty('这段对话还没有发布主线', '原始对话可通过 Seywo 搜索读取；主线将在整理后显示。');
         }
     }
+    async function configureChat(action,model='') {
+        if (maintenanceSubmitting || !maintenanceTarget) return;
+        const generation=maintenanceGeneration, chat=maintenanceTarget;
+        clearMaintenanceTimer(); maintenanceRead++;
+        maintenanceSubmitting=true; maintenanceProblem=''; renderMaintenance();
+        try {
+            const result=await actions.chatSettings({chat_id:chat,action,model});
+            if (generation!==maintenanceGeneration) return;
+            maintenanceSubmitting=false;
+            maintenanceUntil=Date.now()+300000;
+            controls.close();
+            await acceptMaintenance(result.maintenance,generation,action==='stop');
+            if (result.choice_required && generation===maintenanceGeneration) controls.choose();
+        } catch {
+            if (generation!==maintenanceGeneration) return;
+            maintenanceSubmitting=false;
+            if (controls.scope.open) controls.close();
+            maintenanceProblem='未能更新此会话，请刷新状态后重试。';
+            renderMaintenance(); scheduleMaintenance();
+        }
+    }
     function renderMaintenance() {
+        controls.render(state.tab==='chat'?maintenanceTarget:'',maintenanceStatus,maintenanceSubmitting,
+            state.chats.find(c=>c.chat_id===maintenanceTarget)?.title);
         const inProgress = maintenanceActive();
-        root.querySelector('[data-sync]').textContent = maintenanceProblem || storageFailed() ? '状态异常' : inProgress ? '' : (maintenanceStatus?.title || maintenanceLabels[maintenanceStatus?.state] || '');
+        root.querySelector('[data-sync]').textContent = maintenanceProblem || storageFailed() ? '状态异常' : inProgress || (maintenanceStatus?.chat_settings && ['idle','disabled'].includes(maintenanceStatus.state)) ? '' : (maintenanceStatus?.title || maintenanceLabels[maintenanceStatus?.state] || '');
         if (!maintenanceVisible()) {
             maintenanceBox.hidden = true;
             maintenanceBox.replaceChildren();
@@ -134,7 +163,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             copy.append(el('small', '整理成功后会更新主线。'));
         if (maintenanceProblem) copy.append(el('small', maintenanceProblem));
         maintenanceBox.append(copy);
-        if (maintenanceStatus?.retryable && actions.maintenanceRetry) {
+        if (maintenanceStatus?.retryable && maintenanceStatus.chat_settings?.enabled!==false && actions.maintenanceRetry) {
             const retry = button(maintenanceSubmitting ? '正在提交…' : maintenanceStatus.waiting_for_turn ? '检查新进展' : '重试整理', retryMaintenance, 'more');
             retry.dataset.maintenanceRetry = ''; retry.disabled = maintenanceSubmitting;
             maintenanceBox.append(retry);
@@ -162,13 +191,16 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         // Node's tests should not wait on a background UI poll.
         maintenanceTimer.unref?.();
     }
-    async function acceptMaintenance(data, generation) {
+    async function acceptMaintenance(data, generation, stopping=false) {
         if (!data || data.chat_id !== maintenanceTarget || !Object.hasOwn(maintenanceLabels, data.state))
             throw Error('maintenance_unavailable');
+        // Closing stops scheduling. A publication can win the race with the stop receipt.
         const completed = maintenanceActive() && data.state === 'done';
+        const newer = data.chat_settings?.enabled === false && data.published_version > (state.version ?? 0)
+            && (state.chat ? !!state.data : stopping || maintenanceActive());
         maintenanceStatus = data; maintenanceProblem = '';
         renderMaintenance(); scheduleMaintenance();
-        if (completed && generation === maintenanceGeneration) {
+        if ((completed || newer) && generation === maintenanceGeneration) {
             maintenanceCompletionReloaded = true;
             if (state.tab === 'artifacts') await artifacts.load();
             else if (state.tab === 'work') await loadWork();
@@ -387,7 +419,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                     const effort = result.model_info?.reasoning_effort;
                     status.textContent = result.ok ? `连接成功${selected ? ' · ' + selected : ''}${effort ? ' · 思考强度：' + (effortLabels[effort] || effort) : ''}` : (result.message || '连接失败，请检查模型配置或 Codex 登录状态。');
                 }
-                else { status.textContent = '已保存到本机所有项目。'; key.value = ''; key.placeholder = '已保存，留空沿用'; }
+                else { status.textContent = '已更新本机所有项目的默认模型。单独设置的会话不受影响。'; void readMaintenance(); key.value = ''; key.placeholder = '已保存，留空沿用'; }
             } catch {
                 status.textContent = kind === 'save' ? '保存失败，请核对配置后重试。' : '测试未完成，请检查配置后重试。';
             } finally {
@@ -571,7 +603,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
                 spine.append(chatStep(phase, data.phase_details?.[phase.id] || {}, data.focus?.phase_id === phase.id));
                 if (byPhase.has(phase.id)) spine.append(chatBranches(phase, byPhase.get(phase.id)));
             }
-            if (!phases.length) spine.append(el('p', '主线正在整理中', 'muted'));
+            if (!phases.length) spine.append(el('p', '暂无阶段记录', 'muted'));
         }
         draw(false);
         section.append(heading, spine, work.memoryDrawer(data)); content.replaceChildren(now, section);
@@ -732,10 +764,12 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         const list = root.querySelector('[data-chat-list]');
         list.replaceChildren();
         const chats = [...state.chats];
+        if (state.currentChat && !chats.some(c=>c.chat_id===state.currentChat))
+            chats.unshift({chat_id:state.currentChat,title:'当前对话',unpublished:!state.currentImported});
         if (state.chat && !chats.some(c => c.chat_id === state.chat)) chats.unshift({chat_id:state.chat, title:'指定对话'});
         for (const chat of chats) {
             const active = chat.chat_id === state.chat;
-            const row = button('', () => switchChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
+            const row = button('', () => chat.unpublished ? selectChat('') : switchChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
             row.dataset.chatId = chat.chat_id;
             row.setAttribute('aria-pressed', String(active));
             row.append(el('span',chat.title || '未命名对话'));
@@ -791,7 +825,8 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         empty('正在读取主线…');
         const chatToken = state.chatEpoch;
         await Promise.all([startMaintenance(chat), loadView()]);
-        if (chatToken !== state.chatEpoch || maintenanceStatus?.state !== 'done' || maintenanceCompletionReloaded) return;
+        if (chatToken !== state.chatEpoch || maintenanceCompletionReloaded) return;
+        if (maintenanceStatus?.state !== 'done' && !(maintenanceStatus?.published_version > (state.data?.version ?? 0))) return;
         const publishedVersion = maintenanceStatus.published_version;
         // The first status read can observe completion after the parallel view
         // read captured an older version. Legacy receipts need one bounded reload.
@@ -816,9 +851,10 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             if (data.error)
                 throw Error('chats_unavailable');
             state.currentChat = data.current_chat_id || state.currentChat || '';
+            state.currentImported = state.currentChat && (data.default_chat_id===state.currentChat ||
+                data.results.some(chat => chat.chat_id === state.currentChat));
             if (!state.chat) {
-                const currentIsImported = state.currentChat && data.results.some(chat => chat.chat_id === state.currentChat);
-                state.chat = data.default_chat_id || (currentIsImported ? state.currentChat : '');
+                state.chat = data.default_chat_id || (state.currentImported ? state.currentChat : '');
             }
             state.chats = data.results;
             state.chatPage = data.retrieval;

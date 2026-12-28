@@ -11,12 +11,12 @@ import sys
 
 from .runtime_platform import FileLease
 
-from . import inbox, maintenance_status
+from . import inbox, maintenance_status, chat_settings
 from .admission import NonHumanSource
 from .config import load_config
 from .codex_transport import CodexTransport
 from .locking import file_lock
-from .hook import spawn as spawn_worker
+from .hook import spawn as spawn_worker  # noqa: F401 - used by compact_pipeline for owner handoff
 from .settings import read_provider
 from .store import Store, UnsupportedStorage
 from .transport import Transport
@@ -93,7 +93,7 @@ def _run_chat_owned(config, chat_id):
                         completed['error_code'] = 'awaiting_turn_complete'
                     if receipt_state in {'done', 'idle'}:
                         receipt_state = 'done'
-                    elif receipt_state == 'excluded':
+                    elif receipt_state in ('excluded', 'stopped'):
                         receipt_state = 'idle'
                     elif receipt_state not in {'partial', 'failed', 'blocked'}:
                         receipt_state = 'partial'
@@ -113,7 +113,12 @@ def _run_chat_owned(config, chat_id):
 def _run_chat(config, chat_id):
     """Process every pending compact record for one chat. Returns a small report."""
     try:
-        provider = read_provider(config)
+        prefs = chat_settings.read(config, chat_id)
+        if config.get('_automatic') and not prefs['enabled']:
+            return {'state': 'stopped', 'calls': 0}
+        provider = (read_provider(config, backend=prefs['backend']) if prefs['backend'] else read_provider(config))
+        if prefs['model']:
+            provider = dict(provider, model=prefs['model'])
     except (OSError, ValueError):
         return {"state": "blocked", "error_code": "provider_not_configured", "calls": 0}
     native = provider.get("backend") == "codex"
@@ -154,6 +159,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="seywo.maintain")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--chat", required=True)
+    parser.add_argument('--once', action='store_true', help='Explicit retry without enabling future work')
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
@@ -162,6 +168,9 @@ def main(argv=None):
         return 1
     if (config.get("hook") or {}).get("enabled") is not True:
         return 0
+    if not args.once and not chat_settings.enabled(config, args.chat):
+        return 0
+    config['_automatic'] = not args.once
     try:
         report = run_chat(config, args.chat)
         # PanelOpen can publish without a live project watcher. Schedule
@@ -176,7 +185,7 @@ def main(argv=None):
     except Exception:  # run_chat records failure while it still owns the chat lock
         report = {"state": "failed", "error_code": "maintainer_exception"}
     print(json.dumps(report, ensure_ascii=False))
-    return 0 if report.get("state") in {"done", "idle", "partial", "busy"} else 1
+    return 0 if report.get("state") in {"done", "idle", "partial", "busy", "stopped"} else 1
 
 
 if __name__ == "__main__":

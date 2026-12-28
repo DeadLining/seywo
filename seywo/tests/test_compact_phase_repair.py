@@ -147,7 +147,7 @@ def test_failed_ledger_overrides_stale_done_receipt_and_retry_schedules(tmp_path
     assert status['state'] == 'failed' and status['retryable']
     assert '阶段' in status['message']
     scheduled = []
-    monkeypatch.setattr('seywo.hook.spawn', lambda path, chat: scheduled.append(chat) or True)
+    monkeypatch.setattr('seywo.hook.spawn', lambda path, chat, once: scheduled.append(chat) or True)
     assert maintenance_control.retry(config, 'repair')['accepted']
     assert scheduled == ['repair']
     transport.recover = True
@@ -250,7 +250,7 @@ def test_empty_panel_exposes_failed_batch_and_schedules_retry_without_model(tmp_
     status = call(server, 'seywo_panel_data', view='maintenance', chat_id='repair')
     assert status['state'] == 'failed' and status['retryable'] and '阶段' in status['message']
     launches = []
-    monkeypatch.setattr('seywo.hook.spawn', lambda path, chat: launches.append(chat) or True)
+    monkeypatch.setattr('seywo.hook.spawn', lambda path, chat, once: launches.append(chat) or True)
     assert call(server, 'seywo_retry_maintenance', chat_id='repair')['accepted']
     assert launches == ['repair']
 
@@ -341,3 +341,23 @@ def test_runtime_preflight_failure_records_zero_model_calls_and_stays_retryable(
     saved = inbox._read(Path(boundary['_path']))
     assert saved['state'] == 'claimed' and saved['imported_snapshot_id']
     assert maintenance_status.read(config, 'auth')['retryable']
+
+
+def test_closing_between_requests_stops_repair_and_can_resume(tmp_path, monkeypatch):
+    from seywo import chat_settings
+    transport = PhaseTransport('missing')
+    config = setup(tmp_path, monkeypatch, transport)
+    config['_automatic'] = True
+    chat_settings.save(config, 'repair', 'start')
+    inbox.record(config, 'repair', 'PreCompact', str(make_source(tmp_path, 'repair')))
+    original = transport.complete_compact
+    def stop(**kw):
+        chat_settings.save(config, 'repair', 'stop')
+        return original(**kw)
+    monkeypatch.setattr(transport, 'complete_compact', stop)
+    assert maintain.run_chat(config, 'repair')['state'] == 'stopped'
+    assert len(transport.requests) == 1 and counts(config)['narrative_versions'] == 0
+    monkeypatch.setattr(transport, 'complete_compact', original)
+    chat_settings.save(config, 'repair', 'start')
+    assert maintain.run_chat(config, 'repair')['state'] == 'done'
+    assert counts(config)['narrative_versions'] == 1

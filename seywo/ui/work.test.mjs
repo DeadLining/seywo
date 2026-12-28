@@ -47,25 +47,8 @@ test('project separates supporting work, follows original chat evidence and lock
     assert.equal(root.querySelector('.pg-legacy').open,false);
     root.querySelector('.pg-source').click(); assert.equal(seen[0][1],'B');
     root.querySelector('.work-switch button:last-child').click();
-    assert.equal(root.querySelectorAll('.pg-node-secondary').length,0);
-    const fullToggle=root.querySelector('.pg-canvas-tools .pg-secondary-toggle');
-    fullToggle.click();
-    assert.equal(fullToggle.getAttribute('aria-pressed'),'true');
-    const secondaryToggle=root.querySelectorAll('.pg-canvas-tools .pg-secondary-toggle')[1];
-    assert.ok(secondaryToggle);
-    secondaryToggle.click();
-    assert.equal(root.querySelectorAll('.pg-node-secondary').length,1);
-    assert.equal(secondaryToggle.getAttribute('aria-pressed'),'true');
-    const node=root.querySelector('[data-node-id="a"]');
-    assert.ok(node);
-    const plane=root.querySelector('.pg-plane');
-    const before=plane.style.transform;
-    node.click(); assert.equal(node.getAttribute('aria-pressed'),'true');
-    assert.equal(plane.style.transform,before);
-    assert.equal(root.querySelector('.pg-detail').hidden,false);
-    root.querySelector('.pg-detail .pg-source').click(); assert.equal(seen.at(-1)[1],'B');
-    root.querySelector('[aria-label="关闭节点详情"]').click();
-    assert.equal(root.querySelector('.pg-detail').hidden,true);
+    assert.equal(root.querySelector('.pg-canvas'),null);
+    assert.match(root.querySelector('.ph-history').textContent,/时间待确认/);
     root.querySelector('[aria-label="编辑项目目标"]').click();
     root.querySelector('.pg-editor textarea').value='新目标'; root.querySelector('.pg-editor button').click(); await wait();
     assert.deepEqual(edits,[{revision:3,goal:'新目标',action:'lock'}]);
@@ -225,11 +208,119 @@ test('goal, dated events and phase filter share the same evidence and file links
     assert.deepEqual(files,[file]);
     page.querySelector('.pg-status-list .pg-jump').click();
     assert.equal(phase.open,true);
-    const [,time,tree]=page.querySelectorAll(':scope > .work-switch button');
-    time.click(); assert.equal(page.dataset.view,'timeline');
-    assert.match(page.querySelector('.pg-timeline').textContent,/时间未记录/);
-    tree.click(); const select=page.querySelector('.pg-filter');
-    select.value='p'; select.onchange();
-    assert.ok(page.querySelector('[data-node-id="report"]'));
-    assert.equal(page.querySelector('[data-node-id="q"]'),null);
+    const tabs=page.querySelectorAll(':scope > .work-switch button');
+    assert.deepEqual([...tabs].map(n=>n.textContent),['当前进展','项目历程']);
+    for (const view of ['timeline','tree']) {
+        page.dispatchEvent(new page.ownerDocument.defaultView.CustomEvent('progress-navigate',{detail:{view,node_id:'other'}}));
+        assert.equal(page.dataset.view,'history');
+        assert.match(page.querySelector('.ph-history').textContent,/时间待确认/);
+        assert.doesNotMatch(page.querySelector('.ph-history').textContent,/记录与恢复|核验报告|0 条依据/);
+    }
+});
+
+test('business overview uses published order, expandable goals, evidence and jumps',()=>{
+    const {root,controls,el,button}=fixture(), seen=[];
+    const decision={id:'d',kind:'decision',state:'active',title:'确定预筛选方案',lane:'main',
+        verification_status:'pending',work_goal_id:'g0',links:[]};
+    const goals=[0,1,2,3].map(i=>({id:'g'+i,status:i?'pending':'active',title:'匹配优化'+i,
+        detail:'实际效果需要复测',evidence:[{title:'用户要求',object_id:'a',chat_id:'A',references:[{event_id:'e'}]}]}));
+    const progress={nodes:[{...decision,id:'p',kind:'phase',title:'奖项匹配'},decision,
+        {...decision,id:'z',kind:'artifact',state:'done',title:'重复打包',time:100,business_level:'execution'}],
+        current_focus:goals,recent_progress:[decision],state:'ready',chats:2};
+    root.append(progressPage({...recent,goals:[],progress},controls.workPage(recent),
+        {el,button,actions:{},showNode:(...args)=>seen.push(args)}));
+    const view=root.querySelector('.pg-overview');
+    assert.deepEqual([...view.querySelectorAll('h3')].map(h=>h.textContent),['当前工作 · 4','项目组成']);
+    assert.equal(view.querySelectorAll(':scope > .pg-focus').length,3);
+    assert.match(view.querySelector('.pg-focus summary').textContent,/匹配优化0.*进行中.*复测/);
+    assert.match(view.querySelector('.pg-more').textContent,/另有 1 项/);
+    view.querySelector('.pg-focus .pg-source').click();
+    assert.deepEqual(seen[0].slice(0,2),['a','A']);
+    const first=view.querySelector('.pg-focus');
+    assert.ok(first.open);
+    assert.equal(first.querySelector('.pg-body > .pg-jump').textContent,'确定预筛选方案 · 待验证');
+    first.querySelector('.pg-body > .pg-jump').click();
+    assert.match(view.querySelector('.pg-entry[open]').textContent,/确定预筛选方案/);
+});
+
+test('goals remain visible without project nodes, empty sections stay hidden',()=>{
+    for (const focus of [[],[{id:'w',status:'pending',title:'验证分析方法',detail:'尚未复算'}]]) {
+        const {root,controls,el,button}=fixture();
+        const progress={nodes:[],current_focus:focus,recent_progress:[],state:'ready',chats:1};
+        root.append(progressPage({...recent,progress,goals:[]},controls.workPage(recent),{el,button,actions:{}}));
+        assert.equal(root.querySelectorAll('.pg-focus').length,focus.length);
+        assert.equal(root.querySelector('.pg-legacy').open,!focus.length);
+        assert.equal(root.querySelector('.progress-page header h2'),null);
+        if (focus.length) assert.match(root.querySelector('.pg-focus').textContent,/验证分析方法.*待验证.*尚未复算/);
+    }
+});
+
+test('goal cards isolate project state, actions and completion dates',async()=>{
+    const {root,controls,el,button}=fixture(),goalDisclosure=new Map();
+    const g={id:'a',title:'匹配',status:'active',detail:'待复核',progress_ids:[]};
+    const b={...g,id:'b',title:'详情',status:'pending'};
+    const evidence=[{chat_id:'A',references:[{event_id:'e'}]}];
+    const nodes=['甲','乙','丙'].map((title,i)=>({title,id:String(i),kind:'direction',lane:'main',
+        work_goal_id:'b',state:'pending',links:[],evidence}));
+    nodes.push({...nodes[0],id:'dup',kind:'issue'},{...nodes[1],id:'file',kind:'artifact',state:'done'});
+    function render(project_key,goals) {
+        const progress={nodes,work_goals:goals,current_focus:goals.filter(x=>['active','pending'].includes(x.status)),
+            project_key,state:'failed',chats:1};
+        root.replaceChildren(progressPage({...recent,progress},controls.workPage(recent),{el,button,actions:{},goalDisclosure}));
+        return [...root.querySelectorAll('.pg-focus')];
+    }
+    const first=render('x',[g,b]);
+    assert.deepEqual(first.map(n=>n.open),[true,false]);
+    assert.doesNotMatch(first[0].textContent,/下一步/);
+    assert.doesNotMatch(first[1].textContent,/待解决问题/);
+    assert.match(first[1].textContent,/下一步.*另有 1 项/);
+    first[0].open=false;
+    await new Promise(r=>setTimeout(r,10));
+    assert.deepEqual(render('x',[g,b]).map(n=>n.open),[false,false]);
+    assert.deepEqual(render('y',[g,b]).map(n=>n.open),[true,false]);
+    const done=render('x',[{...g,status:'done',completed_at:10},{...b,status:'done',completed_at:20},
+        {...g,id:'c',status:'paused'}]);
+    assert.equal(done.length,2);
+    assert.ok(root.querySelector('.pg-finished').open);
+    assert.equal(done[0].querySelector('strong').textContent,'详情');
+    render('x',[g,b]);
+    assert.equal(root.querySelector('.pg-finished'),null);
+});
+
+test('history filters keep explicit cross-day traces and pinned evidence separate',async()=>{
+    const {root,controls,el,button}=fixture(),seen=[];
+    const item=(id,day,title,to,extra={})=>({id,title,occurred_at:new Date(2026,11,day,12).getTime()/1000,
+        lane:'main',kind:'decision',event:'decision',state:'done',work_goal_id:'g',
+        links:to?[{relation:'finds',to}]:[],...extra});
+    const history=[item('a',21,'耗时问题'),item('b',23,'耗时定位','a'),
+        item('c',24,'预筛选','b',{evidence:[{chat_id:'A',title:'原话',references:[{event_id:'e'}]}]}),
+        item('d',24,'无关决定','a',{links:[{relation:'belongs',to:'a'}]}),
+        item('e',24,'报告体验',null,{work_goal_id:'h'})];
+    const g={id:'g',status:'active',title:'匹配优化',detail:'实施待验证'};
+    const progress={nodes:[],current_focus:[g],work_goals:[g,{...g,id:'h',title:'体验优化'}],history,state:'ready',chats:1};
+    root.append(progressPage({...recent,progress},controls.workPage(recent),
+        {el,button,actions:{},showNode:(...args)=>seen.push(args)}));
+    root.querySelector('.ph-open').click();
+    const view=root.querySelector('.ph-history');
+    assert.equal(view.hidden,false);
+    const [goal,period]=view.querySelectorAll('select');
+    assert.equal(goal.value,'g');
+    period.value='custom';period.onchange();
+    for (const input of view.querySelectorAll('input')) {input.value='2026-12-24';input.onchange();}
+    assert.equal(view.querySelectorAll('.ph-group').length,1);
+    assert.match(view.querySelector('h2').textContent,/2 条变化/);
+    const trace=view.querySelector('.ph-process');
+    trace.open=true; await wait();
+    assert.match(trace.textContent,/范围外.*耗时问题.*范围外.*耗时定位.*本条记录.*预筛选/);
+    assert.doesNotMatch(trace.textContent,/无关决定/);
+    assert.equal(view.querySelectorAll('.ph-process').length,1);
+    assert.equal(view.querySelectorAll('.ph-sources').length,1);
+    view.querySelector('.pg-source').click();
+    assert.equal(seen[0][2].evidence[0].event_id,'e');
+    for(const tab of root.querySelectorAll('.progress-page > .work-switch button')) tab.click();
+    assert.ok(trace.open);
+    assert.equal(period.value,'custom');
+    view.querySelector('input').value='2026-12-25';view.querySelector('input').onchange();
+    view.querySelector('.ph-empty button').click();
+    assert.equal(view.querySelectorAll('.ph-event').length,5);
 });

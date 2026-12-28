@@ -113,6 +113,8 @@ def test_worker_records_blocked_and_exception(config, monkeypatch):
 
 
 def test_spawn_failure_is_visible(config, monkeypatch):
+    from seywo.chat_settings import save
+    save(config, 'chat', 'start')
     from seywo import hook
     monkeypatch.setattr(hook.subprocess, 'Popen', Mock(side_effect=OSError('private path')))
     assert hook.spawn(Path(config['_path']), 'chat') is False
@@ -244,6 +246,8 @@ def test_source_size_failure_recovers_specific_reason_from_inbox(config):
 
 
 def test_outer_worker_exception_does_not_overwrite_successor(config, monkeypatch, capsys):
+    from seywo.chat_settings import save
+    save(config, 'chat', 'start')
     from seywo import maintain
     def successor_started(*_):
         # The old run has already released its lock and a successor owns work.
@@ -289,6 +293,8 @@ def test_completion_waits_for_success_and_retries_unflushed_audience(config):
 
 @pytest.mark.parametrize('changed', [True, False])
 def test_worker_schedules_project_update_without_watcher(config, monkeypatch, changed):
+    from seywo.chat_settings import save
+    save(config, 'chat', 'start')
     from seywo import maintain, chat_deletion, progress, hook
     monkeypatch.setattr(maintain, 'run_chat', lambda *_: dict(state='done', changed=changed))
     monkeypatch.setattr(chat_deletion, 'available', lambda *_: False)

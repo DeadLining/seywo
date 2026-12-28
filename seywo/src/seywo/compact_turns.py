@@ -37,6 +37,9 @@ def closed_rows(store, chat_id, cursor):
     if cursor and candidates:
         # Only turns with a new visible body can need old context. A trailing
         # task_complete alone must never run the same semantic work twice.
+        # A late reply can share a turn with a question explicitly skipped on restart.
+        floor = store.db.execute('SELECT ordinal,record_no FROM compact_start_floor WHERE chat_id=?',
+                                 (chat_id,)).fetchone()
         identities = sorted(candidates)
         for offset in range(0, len(identities), 256):
             batch = identities[offset:offset + 256]
@@ -45,8 +48,8 @@ def closed_rows(store, chat_id, cursor):
                 'SELECT row_id,event_id,snapshot_id,kind,role,channel,state,reason,turn_id,turn_seq,'
                 'ordinal,record_no,segment_id,raw_sha256,occurred_at FROM current_sources '
                 f'WHERE chat_id=? AND turn_id IN ({marks}) '
-                'AND (ordinal<? OR (ordinal=? AND record_no<=?)) ORDER BY ordinal,record_no',
-                (chat_id, *batch, cursor[0], cursor[0], cursor[1])))
+                'AND (ordinal,record_no) > (?,?) AND (ordinal,record_no) <= (?,?) ORDER BY ordinal,record_no',
+                (chat_id, *batch, *(floor or (-1, -1)), *cursor)))
         eligible = [r for r in prior if model_eligible(r) and r.get('channel') in (None, 'final')]
         by_id = {r['row_id']: r for r in eligible}
         for offset in range(0, len(eligible), 512):

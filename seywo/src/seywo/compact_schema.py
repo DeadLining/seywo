@@ -7,6 +7,11 @@ empty: retry/deduplication needs coordinates, not duplicate model output.
 from contextlib import nullcontext
 
 DDL = """
+CREATE TABLE IF NOT EXISTS compact_start_floor(
+    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    record_no INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS compact_batches(
     id TEXT PRIMARY KEY,
     chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

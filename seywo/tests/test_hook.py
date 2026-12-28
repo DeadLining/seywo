@@ -71,6 +71,8 @@ def run(monkeypatch, payload, *, expected_output=None):
 
 def test_spawn_worker_isolates_python_and_loads_exact_package(tmp_path, monkeypatch):
     config, _, _ = project(tmp_path)
+    from seywo.chat_settings import save
+    save(config, 'chat-1', 'start')
     captured = {}
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "untrusted"))
     monkeypatch.setenv("PYTHONHOME", str(tmp_path / "untrusted"))
@@ -92,6 +94,8 @@ def test_spawn_worker_isolates_python_and_loads_exact_package(tmp_path, monkeypa
 
 def test_precompact_records_snapshot_and_spawns_worker(tmp_path, monkeypatch):
     config, source, payload = project(tmp_path)
+    from seywo.chat_settings import save
+    save(config, 'chat-1', 'start')
     spawned = run(monkeypatch, payload)
     items = inbox.pending(config, "chat-1")
     assert len(items) == 1 and items[0]["event"] == "PreCompact"
@@ -303,3 +307,14 @@ def test_stop_without_an_unfinished_compact_never_captures_or_starts_model_work(
     assert run(monkeypatch, payload) == []
     assert not inbox.pending(config, 'chat-1')
     assert not (inbox.root(config) / 'live').exists()
+
+
+def test_default_off_keeps_boundary_without_model_worker(tmp_path,monkeypatch):
+    config, _, payload=project(tmp_path)
+    assert not run(monkeypatch,payload)
+    assert len(inbox.pending(config,'chat-1'))==1
+    from seywo import maintain
+    monkeypatch.setattr(maintain,'run_chat',lambda *_: raise_unexpected())
+    def raise_unexpected():
+        raise AssertionError('closed chat must not run')
+    assert maintain.main(['--config',config['_path'],'--chat','chat-1'])==0
