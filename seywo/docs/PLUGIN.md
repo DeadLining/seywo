@@ -1,6 +1,6 @@
 # Seywo Codex plugin
 
-Version **0.7.1** packages the local runtime, STDIO MCP server, history Skill and a self-contained MCP App. Codex starts the runtime; the shipped UI requires no separate HTTP service or CDN. The model-facing `seywo_open` response is small; details travel through the app-only `seywo_panel_data` tool.
+Version **0.7.2** packages the local runtime, STDIO MCP server, history Skill and a self-contained MCP App. Codex starts the runtime; the shipped UI requires no separate HTTP service or CDN. The model-facing `seywo_open` response is small; details travel through the app-only `seywo_panel_data` tool.
 
 The project view groups work under a concrete deliverable. The default view links current work, open issues, next steps and recent results to their supporting stages. The timeline uses the latest evidence date per item. The graph shows parallel stages and supports filtering and inspecting relationships. Visible file references require a matching chat, event and snapshot. A completed fix does not by itself establish that a reported issue passed acceptance.
 
