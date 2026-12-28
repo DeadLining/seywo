@@ -6,7 +6,7 @@ Seywo 是一款为 Codex 打造的项目记忆与工作管理插件。它将散�
 
 让每一次与 AI 的协作，都能成为下一次工作的基础。
 
-[快速开始](#快速开始) · [下载最新版](https://github.com/DeadLining/seywo/releases/latest) · [使用文档](docs/seywo-plugin.md) · [更新日志](CHANGELOG.md)
+[快速开始](#快速开始) · [下载最新版](https://github.com/DeadLining/seywo/releases/latest) · [使用文档](docs/seywo-plugin.md) · [更新日志](CHANGELOG.md) · [使用许可](LICENSE.md)
 
 ## 为什么需要 Seywo？
 
@@ -154,6 +154,15 @@ Seywo 插件自带本地内核、MCP、面板和 Compact Hook，默认复用用�
 详细安装、项目绑定、Hook 信任、模型和存储边界见 [`seywo/docs/PLUGIN.md`](seywo/docs/PLUGIN.md)。
 
 </details>
+
+## 使用许可
+
+Seywo 采用[个人使用许可协议](LICENSE.md)，源码公开可查（Source Available）。
+
+- **个人免费使用**。你可以自行安装，用于学习、日常办公、受雇工作、收费接单，也可以用它辅助开发和销售自己的商业产品。
+- **需事先取得单独书面授权**。这包括组织统一部署、向他人分发 Seywo 原版或修改版，以及将 Seywo 封装成 SaaS、API 等服务供第三方使用。免费分发或提供服务也适用此要求，具体例外见许可正文。
+
+例如，你可以用 Seywo 辅助开发自己的收费应用。如果要把 Seywo 本身打包进应用交付给客户，请先[咨询授权](https://github.com/DeadLining/seywo/issues)。
 
 ## 仓库结构
 
