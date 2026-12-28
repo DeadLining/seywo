@@ -104,12 +104,12 @@ def _prepare_start(config, chat_id, action, source):
         return True
 
 
-def configure(config, chat_id, action, model='', source=None):
+def configure(config, chat_id, action, model='', source=None, reasoning_effort='auto'):
     from . import hook, maintain
     accepted, choice = True, False
     with lifecycle(config), file_lock(inbox.root(config) / '.lock'):
         if action not in ('start', 'backfill', 'future'):
-            chat_settings.save(config, chat_id, action, model)
+            chat_settings.save(config, chat_id, action, model, reasoning_effort)
         elif not chat_settings.enabled(config, chat_id):
             if not config.get('hook', {}).get('enabled') or (Path(config['_path']).parent / 'disabled').exists():
                 raise ValueError('project_disabled')

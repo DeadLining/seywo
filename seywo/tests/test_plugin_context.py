@@ -242,9 +242,9 @@ def test_real_stdio_first_open_initializes_only_each_exact_bound_project(tmp_pat
                     assert config.read_bytes() == before
                     page = await session.call_tool('seywo_panel_data', {'view': 'chats'}, meta={'thread_id': thread})
                     data = json.loads(page.content[0].text)
-                    assert data['results'] == []
-                    assert data['current_chat_id'] == thread
-                    assert data['default_chat_id'] is None
+                    assert [item['chat_id'] for item in data['results']] == [thread]
+                    assert not data['results'][0]['imported']
+                    assert data['current_chat_id'] == data['default_chat_id'] == thread
                     # A cached host binding is not evidence for an unknown request.
                     unknown = await session.call_tool('seywo_open', {}, meta={'thread_id': '00000000-0000-0000-0000-000000000099'})
                     assert not unknown.isError, unknown

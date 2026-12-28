@@ -34,7 +34,6 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (drawer.open) drawer.close();
         if (phaseDialog.open) phaseDialog.close();
     }
-    const settings = root.querySelector('[data-settings]'), settingsBody = root.querySelector('[data-settings-body]');
     const tabs = root.querySelector('[data-tabs]'), exportButton = root.querySelector('[data-export]');
     const work = workControls({root, el, button, call, showNode, state, edit:actions.editContinuation, reload:() => loadView(true)});
     const artifacts = artifactControls({root, content, el, button, call, act:actions.artifactAction, state, error});
@@ -74,10 +73,6 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     }
     for (const b of tabButtons) b.onclick = () => selectTab(b.dataset.tab);
     exportButton.onclick = () => work.openReport(state.tab === 'chat');
-    let settingsRequest = 0;
-    let pendingModelAction = null;
-    const settingsTrigger = root.querySelector('[data-open-settings]');
-    const settingsActions = settings.querySelector('[data-settings-actions]');
     const clearNotice = () => notice.replaceChildren();
     function error(retry) { notice.replaceChildren(el('p', '暂时无法读取这部分记录。你可以重试。')); const b = button('重试', retry); b.dataset.retry = ''; notice.append(b); }
     // Maintenance has its own lifecycle: a failed update must never replace a published view.
@@ -108,16 +103,16 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if (!status?.waiting_for_turn && ['failed', 'partial', 'blocked', 'interrupted'].includes(status?.state)) {
             empty('主线整理失败', '这段对话还没有发布主线。失败原因和重试入口见上方整理状态，原始对话仍可搜索读取。');
         } else {
-            empty('这段对话还没有发布主线', '原始对话可通过 Seywo 搜索读取；主线将在整理后显示。');
+            empty('这段对话还没有发布主线', state.data?.imported===false ? '' : '原始对话可通过 Seywo 搜索读取；主线将在整理后显示。');
         }
     }
-    async function configureChat(action,model='') {
+    async function configureChat(action,model='',reasoning_effort='auto') {
         if (maintenanceSubmitting || !maintenanceTarget) return;
         const generation=maintenanceGeneration, chat=maintenanceTarget;
         clearMaintenanceTimer(); maintenanceRead++;
         maintenanceSubmitting=true; maintenanceProblem=''; renderMaintenance();
         try {
-            const result=await actions.chatSettings({chat_id:chat,action,model});
+            const result=await actions.chatSettings({chat_id:chat,action,model,...(action==='model'?{reasoning_effort}:{})});
             if (generation!==maintenanceGeneration) return;
             maintenanceSubmitting=false;
             maintenanceUntil=Date.now()+300000;
@@ -134,7 +129,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
     }
     function renderMaintenance() {
         controls.render(state.tab==='chat'?maintenanceTarget:'',maintenanceStatus,maintenanceSubmitting,
-            state.chats.find(c=>c.chat_id===maintenanceTarget)?.title);
+            state.chats.find(c=>c.chat_id===maintenanceTarget)?.title || (state.selectedId===maintenanceTarget ? state.selectedTitle : undefined));
         const inProgress = maintenanceActive();
         root.querySelector('[data-sync]').textContent = maintenanceProblem || storageFailed() ? '状态异常' : inProgress || (maintenanceStatus?.chat_settings && ['idle','disabled'].includes(maintenanceStatus.state)) ? '' : (maintenanceStatus?.title || maintenanceLabels[maintenanceStatus?.state] || '');
         if (!maintenanceVisible()) {
@@ -247,209 +242,6 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         clearMaintenanceTimer(); maintenanceRead++;
         if (!doc.hidden) scheduleMaintenance();
     });
-    function renderSettingsStatus(data) {
-        const usageLine = el('div', undefined, 'model-usage');
-        const renderUsage = usage => {
-            usageLine.replaceChildren();
-            for (const [key, label] of [['project', '当前项目'], ['chat', '当前 Chat']]) {
-                const count = usage?.[key];
-                const value = count ? `${count.total.toLocaleString('zh-CN')} tokens` : (usage && key === 'chat' ? '未选择 Chat' : '暂不可用');
-                const row = el('div');
-                row.append(el('span', label), el('strong', value));
-                if (count?.unreported) row.append(el('small', `${count.unreported} 次请求未返回用量`));
-                usageLine.append(row);
-            }
-        };
-        renderUsage(data.token_usage);
-        if (actions.readOnly) {
-            const model = data.effective_model || data.model;
-            const selection = data.backend === 'codex' && (!model || model === 'codex-default') ? 'Codex 默认模型' : model;
-            const values = el('dl', undefined, 'settings-values');
-            const row = (label, value) => values.append(el('dt', label), el('dd', value));
-            row('模型来源', data.backend === 'codex' ? 'Codex 当前配置' : '自定义模型 API');
-            row('模型', selection || '尚未配置');
-            if (data.backend === 'codex') row('思考强度', data.reasoning_effort === 'auto' || !data.reasoning_effort ? '自动' : data.reasoning_effort);
-            settingsBody.replaceChildren(usageLine, values, el('p', '只读预览', 'muted'));
-            return;
-        }
-        const source = el('select'); source.dataset.modelBackend = '';
-        for (const [value, label] of [['codex', '使用 Codex 当前配置'], ['responses', '自定义模型 API']]) {
-            const option = el('option', label); option.value = value; source.append(option);
-        }
-        source.value = data.backend || 'responses';
-        const endpoint = el('input'); endpoint.type = 'url'; endpoint.placeholder = 'http://127.0.0.1:4317/openai/v1'; endpoint.value = data.endpoint || ''; endpoint.dataset.modelEndpoint = '';
-        const model = el('input'); model.type = 'text'; model.placeholder = '模型名称'; model.value = data.backend === 'codex' ? '' : data.model || ''; model.dataset.modelName = '';
-        const key = el('input'); key.type = 'password'; key.autocomplete = 'off'; key.placeholder = data.credential_configured ? '已保存，留空沿用' : 'API KEY'; key.dataset.modelKey = '';
-        const form = el('form', undefined, 'model-settings-form');
-        form.id = 'seywo-model-form';
-        const sourceLabel = el('label', '模型来源'); sourceLabel.append(source);
-        const fields = el('div', undefined, 'model-settings-fields'); fields.dataset.apiFields = '';
-        for (const [label, input] of [['端点', endpoint], ['模型', model], ['API KEY', key]]) { const l = el('label', label); l.append(input); fields.append(l); }
-        const nativeFields = el('div', undefined, 'model-settings-fields');
-        const nativeModel = el('select'); nativeModel.dataset.codexModel = '';
-        const inherit = el('option', '跟随 Codex 默认模型'); inherit.value = 'codex-default'; nativeModel.append(inherit);
-        const savedModel = data.backend === 'codex' && data.model ? data.model : 'codex-default';
-        if (savedModel !== 'codex-default') {
-            const saved = el('option', savedModel + '（已保存）'); saved.value = savedModel; nativeModel.append(saved);
-        }
-        nativeModel.value = savedModel;
-        const nativeLabel = el('label', '模型'); nativeLabel.append(nativeModel);
-        const nativeReasoning = el('select'); nativeReasoning.dataset.codexReasoning = '';
-        const reasoningLabel = el('label', '思考强度'); reasoningLabel.append(nativeReasoning);
-        const reasoningInfo = el('p', '', 'muted'); reasoningInfo.dataset.reasoningStatus = '';
-        const effortLabels = {auto:'自动', none:'关闭', minimal:'最低', low:'低', medium:'中',
-            high:'高', xhigh:'更高', max:'最高', ultra:'极高'};
-        const savedEffort = data.backend === 'codex' ? data.reasoning_effort || 'auto' : 'auto';
-        let modelRows = [], catalogLoading = false, catalogLoaded = false;
-        let defaultModel = savedModel === 'codex-default' ? data.effective_model : null;
-        function updateEfforts(resetUnsupported = false) {
-            let selected = nativeReasoning.value || savedEffort;
-            const targetModel = nativeModel.value === 'codex-default' ? defaultModel : nativeModel.value;
-            const target = targetModel ? modelRows.find(row => row.model === targetModel)
-                : modelRows.find(row => row.is_default);
-            const supported = Object.keys(effortLabels).filter(value => value !== 'auto' && target?.reasoning_efforts?.includes(value));
-            let reset = false;
-            if (resetUnsupported && selected !== 'auto' && !supported.includes(selected)) {
-                selected = 'auto'; reset = true;
-            }
-            nativeReasoning.replaceChildren();
-            for (const value of ['auto', ...supported]) {
-                const option = el('option', effortLabels[value]); option.value = value; nativeReasoning.append(option);
-            }
-            if (selected !== 'auto' && !supported.includes(selected)) {
-                const option = el('option', `${effortLabels[selected] || selected}（待确认支持）`);
-                option.value = selected; nativeReasoning.append(option);
-            }
-            nativeReasoning.value = selected;
-            reasoningInfo.textContent = reset ? '已切换为自动。'
-                : selected !== 'auto' && !supported.includes(selected) ? '当前模型未确认支持此档位。' : '';
-        }
-        nativeModel.onchange = () => updateEfforts(true);
-        nativeReasoning.onchange = () => updateEfforts();
-        updateEfforts();
-        const catalogStatus = el('p', '', 'muted'); catalogStatus.dataset.modelListStatus = '';
-        const refreshModels = button('刷新模型列表', () => void loadModels());
-        refreshModels.dataset.modelListRefresh = '';
-        refreshModels.hidden = true;
-        nativeFields.append(nativeLabel, reasoningLabel, reasoningInfo, catalogStatus, refreshModels);
-        async function loadModels() {
-            if (!actions.modelList || catalogLoading) return;
-            catalogLoading = true; refreshModels.disabled = true;
-            catalogStatus.textContent = '正在读取本机 Codex 模型列表…';
-            try {
-                const result = await actions.modelList();
-                if (result.error) { catalogStatus.textContent = result.message || '模型列表暂不可用，可继续测试默认模型。'; return; }
-                if (Object.hasOwn(result, 'default_model')) defaultModel = result.default_model;
-                modelRows = Array.isArray(result.models) ? result.models.filter(row => row && typeof row.model === 'string') : [];
-                const selected = nativeModel.value;
-                nativeModel.replaceChildren(inherit);
-                const seen = new Set(['codex-default']);
-                for (const row of result.models || []) {
-                    if (!row || typeof row.model !== 'string' || !row.model || seen.has(row.model)) continue;
-                    seen.add(row.model);
-                    const option = el('option', row.label && row.label !== row.model ? `${row.label} · ${row.model}` : row.model);
-                    option.value = row.model; nativeModel.append(option);
-                }
-                if (!seen.has(selected)) {
-                    const saved = el('option', selected + '（未在当前列表中）'); saved.value = selected; nativeModel.append(saved);
-                }
-                nativeModel.value = selected;
-                catalogLoaded = true; updateEfforts();
-                catalogStatus.textContent = seen.size > 1 ? '' : '仅默认模型可用。';
-            } catch { catalogStatus.textContent = '读取模型列表失败，请重试；仍可测试默认配置。'; }
-            finally { catalogLoading = false; refreshModels.disabled = false; refreshModels.hidden = !catalogStatus.textContent && !reasoningInfo.textContent; }
-        }
-        const showFields = () => {
-            const native = source.value === 'codex';
-            fields.hidden = native; nativeFields.hidden = !native;
-            if (native && !catalogLoaded) void loadModels();
-            endpoint.required = model.required = !native;
-        };
-        source.onchange = () => { showFields(); login.hidden = accountRefresh.hidden = true; }; showFields();
-        const test = button('测试模型', undefined, 'btn-ghost'); test.dataset.modelTest = '';
-        const save = button('保存到所有项目', undefined, 'btn-solid'); save.dataset.modelSave = ''; save.type = 'submit'; save.setAttribute('form', form.id);
-        const login = button('连接 Codex 账号', undefined); login.dataset.codexLogin = ''; login.hidden = true;
-        const accountRefresh = button('检查授权', undefined); accountRefresh.dataset.codexAccountRefresh = ''; accountRefresh.hidden = true;
-        settingsActions.replaceChildren(test, save);
-        settingsActions.hidden = false;
-        form.append(sourceLabel, nativeFields, fields, login, accountRefresh);
-        const status = el('p', data.backend === 'codex'
-            ? (data.configured ? '' : '请更新并重新打开 Codex App。')
-            : (data.configured ? (data.credential_configured ? '' : '请输入 API Key。') : '尚未配置模型。'), 'muted');
-        status.dataset.modelStatus = ''; status.setAttribute('role', 'status');
-        settingsBody.replaceChildren(usageLine, form);
-        settingsActions.prepend(status);
-        const accountAction = async action => {
-            login.disabled = accountRefresh.disabled = true;
-            try {
-                const result = await actions.codexAccount?.(action);
-                if (result?.state === 'login_pending') {
-                    await actions.openLink?.(result.auth_url);
-                    accountRefresh.hidden = false;
-                    status.textContent = '请在浏览器中完成 Codex 授权，然后点击“检查授权”。';
-                } else if (result?.state === 'ready') {
-                    login.hidden = accountRefresh.hidden = true;
-                    catalogLoaded = false;
-                    await loadModels();
-                    status.textContent = 'Codex 账号已连接，可以测试模型。';
-                } else status.textContent = result?.message || '尚未完成授权，请在浏览器中完成后重新检查。';
-            } catch { status.textContent = '无法连接账号授权服务，请稍后重试。'; }
-            finally { login.disabled = accountRefresh.disabled = false; }
-        };
-        login.onclick = () => accountAction('login');
-        accountRefresh.onclick = () => accountAction('status');
-        const run = async kind => {
-            if (pendingModelAction || !form.reportValidity()) return;
-            const native = source.value === 'codex';
-            const args = {backend:source.value, endpoint:native ? '' : endpoint.value.trim(),
-                model:native ? nativeModel.value : model.value.trim(), api_key:native ? '' : key.value,
-                ...(native ? {reasoning_effort:nativeReasoning.value} : {})};
-            const controls = [test, save, source, nativeModel, nativeReasoning, endpoint, model, key];
-            for (const control of controls) control.disabled = true;
-            try {
-                status.textContent = kind === 'test' ? '正在测试模型…' : '正在保存…';
-                const action = kind === 'test' ? actions.modelTest : actions.modelSave;
-                pendingModelAction = Promise.resolve(action(kind === 'test' && !tabs.hidden ? {...args, usage_chat:state.chat || state.currentChat || ''} : args));
-                const result = await pendingModelAction;
-                if (!result || (kind === 'save' && result.saved !== true)) throw Error('unconfirmed');
-                if (kind === 'test') {
-                    if (Object.hasOwn(result, 'token_usage')) renderUsage(result.token_usage);
-                    login.hidden = accountRefresh.hidden = !(native && result.error === 'codex_auth_required' && actions.codexAccount);
-                    const selected = result.model_info?.selected_model;
-                    const effort = result.model_info?.reasoning_effort;
-                    status.textContent = result.ok ? `连接成功${selected ? ' · ' + selected : ''}${effort ? ' · 思考强度：' + (effortLabels[effort] || effort) : ''}` : (result.message || '连接失败，请检查模型配置或 Codex 登录状态。');
-                }
-                else { status.textContent = '已更新本机所有项目的默认模型。单独设置的会话不受影响。'; void readMaintenance(); key.value = ''; key.placeholder = '已保存，留空沿用'; }
-            } catch {
-                status.textContent = kind === 'save' ? '保存失败，请核对配置后重试。' : '测试未完成，请检查配置后重试。';
-            } finally {
-                pendingModelAction = null;
-                for (const control of controls) control.disabled = false;
-            }
-        };
-        test.onclick = () => run('test');
-        form.onsubmit = event => { event.preventDefault(); void run('save'); };
-    }
-    async function loadSettings() {
-        const request = ++settingsRequest;
-        const current = () => settings.open && request === settingsRequest;
-        settingsActions.replaceChildren();
-        settingsActions.hidden = true;
-        settingsBody.replaceChildren(el('p', '正在读取模型设置…', 'muted'));
-        if (pendingModelAction) {
-            settingsBody.replaceChildren(el('p', '正在等待上一次操作完成…', 'muted'));
-            await pendingModelAction.catch(() => {});
-            if (!current()) return;
-        }
-        try {
-            const chat = state.chat || state.currentChat;
-            const [data, usage] = await Promise.all([actions.modelStatus(), tabs.hidden ? null :
-                Promise.resolve().then(() => call({view:'token_usage', ...(chat ? {chat_id:chat} : {})})).catch(() => null)]);
-            if (current()) renderSettingsStatus({...data, token_usage:usage});
-        } catch {
-            if (current()) settingsBody.replaceChildren(el('p', '暂时无法读取模型设置。', 'muted'), button('重新读取', loadSettings, 'btn-ghost'));
-        }
-    }
     function empty(text, subtitle = '') { content.replaceChildren(el('div', text, 'empty')); if (subtitle)
         content.append(el('p', subtitle, 'muted center')); }
     function nodeButton(item, cls = 'node') {
@@ -760,23 +552,53 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         for (const key of ['phase-count','compacts','artifact-count']) root.querySelector(`[data-${key}]`).textContent = '';
         await Promise.all([artifacts.load(), startMaintenance(chat)]);
     }
+    const collapsedChats = new Set();
     function populateChats() {
         const list = root.querySelector('[data-chat-list]');
         list.replaceChildren();
         const chats = [...state.chats];
-        if (state.currentChat && !chats.some(c=>c.chat_id===state.currentChat))
+        if (!state.currentListed && state.currentChat && !chats.some(c=>c.chat_id===state.currentChat))
             chats.unshift({chat_id:state.currentChat,title:'当前对话',unpublished:!state.currentImported});
-        if (state.chat && !chats.some(c => c.chat_id === state.chat)) chats.unshift({chat_id:state.chat, title:'指定对话'});
+        if (!(state.selectedListed && state.selectedId===state.chat) && state.chat && !chats.some(c => c.chat_id === state.chat)) chats.unshift({chat_id:state.chat, title:'指定对话'});
+        const levels = new Map(), hidden = new Set();
         for (const chat of chats) {
+            const id = chat.chat_id, parent = chat.parent_id;
+            if (parent && (collapsedChats.has(parent) || hidden.has(parent))) {
+                hidden.add(id);
+                continue;
+            }
+            const depth = parent ? (levels.get(parent) || 0) + 1 : 0;
+            levels.set(id, depth);
+            const line = el('div',undefined,'conv-line');
+            if (parent) {
+                line.style.paddingLeft = Math.min(depth,4)*14+'px';
+                const mark = el('span','↳','conv-branch');
+                mark.setAttribute('aria-label','分支');
+                line.append(mark);
+            }
             const active = chat.chat_id === state.chat;
             const row = button('', () => chat.unpublished ? selectChat('') : switchChat(chat.chat_id), 'conv-opt' + (active ? ' active' : ''));
             row.dataset.chatId = chat.chat_id;
             row.setAttribute('aria-pressed', String(active));
             row.append(el('span',chat.title || '未命名对话'));
             if (active) row.append(el('small','当前'));
-            list.append(row);
+            line.append(row);
+            if (chat.fork_count) {
+                const folded = collapsedChats.has(id);
+                const toggle = button(chat.fork_count+' 个分支',()=>{
+                    if (folded) collapsedChats.delete(id);
+                    else collapsedChats.add(id);
+                    populateChats();
+                    list.querySelectorAll('.conv-fold')[index]?.focus();
+                },'conv-fold');
+                const index = list.querySelectorAll('.conv-fold').length;
+                toggle.setAttribute('aria-expanded',String(!folded));
+                toggle.setAttribute('aria-label',(folded?'展开':'收起')+'「'+chat.title+'」的分支');
+                line.append(toggle);
+            }
+            list.append(line);
         }
-        if (!chats.length) list.append(el('p','暂无已收录的对话','muted'));
+        if (!chats.length) list.append(el('p','当前项目暂无对话','muted'));
         root.querySelector('[data-more-chats]').hidden = !state.chatPage?.has_more;
     }
     async function loadMoreChats() {
@@ -845,7 +667,7 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         dismissReaders();
         clearNotice();
         try {
-            const data = await call({ view: 'chats', offset: 0, limit: 20 });
+            const data = await call({ view: 'chats', offset: 0, limit: 20, ...(state.chat ? {chat_id:state.chat} : {}) });
             if (token !== state.bootstrapEpoch)
                 return;
             if (data.error)
@@ -856,6 +678,10 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
             if (!state.chat) {
                 state.chat = data.default_chat_id || (state.currentImported ? state.currentChat : '');
             }
+            state.currentListed = data.current_listed;
+            state.selectedListed = data.selected_listed;
+            state.selectedId = state.chat;
+            state.selectedTitle = data.selected_title;
             state.chats = data.results;
             state.chatPage = data.retrieval;
             populateChats();
@@ -932,8 +758,6 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         chatTrigger.hidden = true;
         setTab(state.tab);
         for (const key of ['compacts','work-count','phase-count','artifact-count']) root.querySelector(`[data-${key}]`).textContent = '';
-        if (settings.open) settings.close();
-        settingsTrigger.hidden=reconnect || !actions.modelStatus;
         if(reconnect){
             root.querySelector('[data-project]').textContent='项目记忆';
             empty('需要重新连接 Seywo','项目已变更。请重新连接 Seywo 插件；也可以重启 Codex 后再打开当前项目。');
@@ -947,16 +771,6 @@ export async function mountPanel(root, call, initial = {}, actions = {}) {
         if(info.initialized && token===state.bootstrapEpoch){notice.replaceChildren(el('p','项目记忆已启用'));}
     }
     root.querySelector('[data-refresh]').onclick = () => tabs.hidden && actions.openCurrent ? reopen() : bootstrap();
-    settingsTrigger.onclick = () => {
-        settings.showModal();
-        void loadSettings();
-    };
-    settings.querySelector('[data-close-settings]').onclick = () => settings.close();
-    settings.addEventListener('close', () => {
-        if (settings.open) return;
-        settingsBody.replaceChildren();
-        settingsActions.replaceChildren();
-    });
     await open(initial);
     return { refresh: bootstrap, selectChat, open, state };
 }

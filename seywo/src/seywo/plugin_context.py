@@ -114,3 +114,55 @@ def current_chat(store, context):
     except NonHumanSource:
         return identity, None
     return identity, identity
+
+
+def project_threads(store, selected=None, *, excluded=None):
+    """Picker metadata only. Never import a transcript while listing a project."""
+    import json
+    from .maintenance_status import CHAT
+    from .forks import parent_id
+    from .admission import require_human, NonHumanSource
+
+    root = str(Path(store.config['project_root']).resolve())
+    try:
+        with _open_catalog() as db:
+            db.row_factory = sqlite3.Row
+            columns = {r[1] for r in db.execute('PRAGMA table_info(threads)')}
+            if not {'id', 'cwd'} <= columns:
+                return {}
+            timestamps = ('recency_at_ms', 'recency_at', 'updated_at_ms', 'updated_at',
+                          'created_at_ms', 'created_at')
+            fields = ('id', 'name', 'title', 'rollout_path', 'source', 'thread_source',
+                      'parent_thread_id', 'forked_from_id', 'forked_from') + timestamps
+            projection = ','.join(f for f in fields if f in columns)
+            sql = f'SELECT {projection} FROM threads WHERE cwd=?'
+            args = (root,)
+            if selected is not None:
+                sql += ' AND id=?'
+                args += (selected,)
+            rows = [dict(r) for r in db.execute(sql, args)]
+    except (sqlite3.Error, OSError):
+        return {}
+    deleted = ({r[0] for r in store.db.execute('SELECT chat_id FROM tombstones')}
+               if selected is None else {selected} if store.chat_deleted(selected) else set())
+    result = {}
+    for row in rows:
+        chat = row['id']
+        if not isinstance(chat, str) or not CHAT.fullmatch(chat) or chat in deleted:
+            continue
+        source = row.get('source')
+        try:
+            if row.get('thread_source') not in (None, '', 'user'):
+                raise NonHumanSource('internal_thread')
+            if isinstance(source, str) and source.lstrip().startswith('{'):
+                source = json.loads(source)
+            require_human({'source': source})
+        except ValueError:
+            if excluded is not None:
+                excluded.add(chat)
+            continue
+        stamp = next((int(row[key] * (1 if key.endswith('_ms') else 1000))
+                      for key in timestamps if isinstance(row.get(key), (int, float)) and row[key] > 0), 0)
+        result[chat] = dict(title=(row.get('name') or '').strip() or (row.get('title') or '').strip(),
+                            activity=stamp, path=row.get('rollout_path'), parent=parent_id(row))
+    return result

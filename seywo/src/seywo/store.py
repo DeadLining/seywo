@@ -242,6 +242,8 @@ class Store:
                         raise ValueError("first record must identify the explicitly selected chat")
                     require_human(meta)
                     self._require_source_owner(meta)
+                    from .forks import record_parent
+                    record_parent(self.db, chat_id, meta)
                     metadata_seen = True
                 elif record.get("type") == "session_meta":
                     raise ValueError("multiple session identities in one physical source")

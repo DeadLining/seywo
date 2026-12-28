@@ -793,6 +793,14 @@
       color: #fff;
     }
 
+    .conv-line {display:flex;align-items:center;gap:4px;margin-bottom:3px}
+    .conv-line .conv-opt {flex:1;min-width:0;margin-bottom:0}
+    .conv-opt small {white-space:nowrap}
+    .conv-branch {font-size:15px;color:var(--ink-2)}
+    .conv-fold {display:flex;align-items:center;gap:7px;flex:none;font-size:12px;color:var(--ink-2);padding:7px 8px;border-radius:7px}
+    .conv-fold:hover {color:var(--blue);background:var(--blue-soft)}
+    .conv-fold:after {content:'';width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg)}
+    .conv-fold[aria-expanded=true]:after {transform:rotate(45deg);margin-top:-3px}
     .conv-opt {
       width: 100%;
       text-align: left;
@@ -1090,8 +1098,11 @@
     .chat-scope small {text-align:center;color:var(--ink-2);font-size:12px}
     .chat-scope button:hover {color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
     .chat-editor {grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin-top:7px;padding-top:10px;border-top:1px solid var(--line)}
-    .chat-editor input {min-width:0;width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line-strong);padding:7px;border-radius:7px;font:inherit}
+    .chat-editor input,.chat-model-select,.chat-effort {grid-column:1/-1}
+    .chat-effort {display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--ink-2)}
+    .chat-effort select {font:inherit;border:1px solid var(--line);border-radius:7px;padding:5px 8px;color:var(--ink);background:var(--bg)}
+    .chat-editor input,.chat-model-select {min-width:0;width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line-strong);padding:7px;border-radius:7px;font:inherit}
     .chat-editor button {font-size:12px;color:var(--ink-2);justify-self:start;border-radius:6px;padding:2px 0}
-    .chat-editor .chat-apply {padding:5px 12px;background:var(--blue-soft);color:var(--blue);font-size:13px}
+    .chat-editor .chat-apply {grid-column:1/-1;justify-self:end;padding:5px 12px;background:var(--blue-soft);color:var(--blue);font-size:13px}
   </style>
 </head><body><div id="app"><p class="empty">正在连接 Seywo…</p></div><script type="module">/*SEYWO_BUNDLE*/</script></body></html>

@@ -19,7 +19,8 @@ _SPACE = re.compile(rb'[ \t\r\n]*')
 _BLOCK = {"type": True, "text": True}
 _PAYLOAD = dict.fromkeys(("type", "id", "cwd", "turn_id", "root_turn_id", "role", "channel", "phase", "call_id", "name", "message"), True)
 _SOURCE = {"subagent": None}
-_PAYLOAD.update(content=[_BLOCK], source=_SOURCE)
+_PAYLOAD.update(content=[_BLOCK], source=_SOURCE, forked_from_id=True, parent_thread_id=True,
+                forked_from=True, history_base={'thread_id': True})
 _RECORD = {"type": True, "timestamp": True, "payload": _PAYLOAD}
 
 
@@ -155,7 +156,10 @@ def _retain(record):
     event, kind = row.get("type"), p.get("type")
     payload = {}
     if event == "session_meta":
+        from .forks import parent_id
         payload = _strings(p, ("id", "cwd", "source"))
+        if parent := parent_id(p):
+            payload['forked_from_id'] = parent
         if isinstance(p.get("source"), dict) and "subagent" in p["source"]:
             payload["source"] = {"subagent": None}
     elif event == "turn_context":

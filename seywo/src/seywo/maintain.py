@@ -119,6 +119,8 @@ def _run_chat(config, chat_id):
         provider = (read_provider(config, backend=prefs['backend']) if prefs['backend'] else read_provider(config))
         if prefs['model']:
             provider = dict(provider, model=prefs['model'])
+            if prefs.get('reasoning_effort') and provider.get('backend') == 'codex':
+                provider['reasoning_effort'] = prefs['reasoning_effort']
     except (OSError, ValueError):
         return {"state": "blocked", "error_code": "provider_not_configured", "calls": 0}
     native = provider.get("backend") == "codex"

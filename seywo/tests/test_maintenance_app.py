@@ -149,3 +149,70 @@ def test_chat_model_and_opt_in_are_independent(project, monkeypatch):
     assert act('chat','model')['model']==''
     assert len(launches)==2
     assert not chat_settings.enabled(Path(config['_path']).parent/'second/config.json','new-chat')
+
+
+def test_picker_includes_unimported_project_chats_by_recency(project, tmp_path, monkeypatch):
+    import sqlite3
+    config, server = project
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    monkeypatch.setattr('seywo.plugin_ui.host_thread_id', lambda *_: 'chat')
+    monkeypatch.setattr('seywo.plugin_context.host_thread_id', lambda *_: 'chat')
+    source = tmp_path / 'new.jsonl'
+    source.write_text((tmp_path / 'source.jsonl').read_text().replace('"chat"', '"new"'))
+    root = str(tmp_path.resolve())
+    with sqlite3.connect(tmp_path / 'state_5.sqlite') as db:
+        db.execute('CREATE TABLE threads(id,cwd,title,rollout_path,updated_at,recency_at_ms,source,thread_source)')
+        db.executemany('INSERT INTO threads VALUES(?,?,?,?,?,?,?,?)', [
+            ('chat', root, '已有', None, 50, 1000, 'vscode', 'user'),
+            ('new', root, '未收录', str(source), 1, 5000, 'vscode', 'user'),
+            ('middle', root, '中间', None, 3, None, 'cli', None),
+            ('other', root + '/other', '别的项目', None, 100, None, 'cli', 'user'),
+            ('agent', root, '子代理', None, 100, None, '{"subagent":{}}', None),
+            ('review', root, '审核', None, 100, None, 'vscode', 'guardian_review'),
+            ('deleted', root, '已删除', None, 100, None, 'vscode', 'user')])
+    with Store(config) as store:
+        with store.db:
+            store.db.execute("INSERT INTO tombstones VALUES('deleted')")
+    def panel(view, **args):
+        return call(server, 'seywo_panel_data', view=view, **args)
+    first = panel('chats', limit=2)
+    assert first['chat_count'] == 3
+    assert first['current_listed'] and first['default_chat_id'] == 'chat'
+    assert [c['chat_id'] for c in first['results']] == ['new', 'middle']
+    assert [c['chat_id'] for c in panel('chats', offset=2)['results']] == ['chat']
+    assert panel('mainline', chat_id='new')['version'] == 0
+    assert not panel('maintenance', chat_id='new')['chat_settings']['enabled']
+    with Store(config, read_only=True) as store:
+        assert not store.db.execute("SELECT 1 FROM chats WHERE id='new'").fetchone()
+    def act(action, **args):
+        return call(server, 'seywo_retry_maintenance', chat_id='new', action=action, **args)
+    assert act('model', model='small')['maintenance']['chat_settings']['model'] == 'small'
+    assert act('start')['choice_required']
+    assert act('future')['maintenance']['chat_settings']['enabled']
+    assert not panel('maintenance', chat_id='chat')['chat_settings']['enabled']
+    assert panel('chats')['chat_count'] == 3
+
+
+def test_chat_reasoning_overrides_global_until_reset(project, monkeypatch):
+    from seywo import maintain, settings
+    config, server = project
+    settings.use_codex(model='base', reasoning_effort='low')
+
+    def save(model, effort='auto'):
+        return call(server, 'seywo_retry_maintenance', chat_id='chat', action='model',
+                    model=model, reasoning_effort=effort)['maintenance']['chat_settings']
+
+    def status():
+        return call(server, 'seywo_panel_data', chat_id='chat', view='maintenance')['chat_settings']
+
+    assert status()['reasoning_effort'] == 'low'
+    assert not save('chosen', 'medium')['enabled']
+    settings.use_codex(model='changed', reasoning_effort='high')
+    assert status()['reasoning_effort'] == 'medium'
+    seen = []
+    monkeypatch.setattr(maintain, 'CodexTransport', lambda **kw: seen.append((kw['model'], kw['reasoning_effort'])))
+    monkeypatch.setattr('seywo.compact_pipeline.run_compact', lambda *args: {})
+    maintain._run_chat(config, 'chat')
+    assert save('')['reasoning_effort'] == 'high'
+    maintain._run_chat(config, 'chat')
+    assert seen == [('chosen', 'medium'), ('changed', 'high')]

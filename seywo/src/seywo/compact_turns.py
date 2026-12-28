@@ -62,6 +62,14 @@ def closed_rows(store, chat_id, cursor):
         for row in prior:
             row.setdefault('safe_text', '')
     rows = sorted(prior + fresh, key=lambda r: (r['ordinal'], r['record_no']))
+    if not cursor or prior:
+        from .forks import inherited_prefix
+        shared = inherited_prefix(store, chat_id)
+        if shared:
+            # Preserve physical coverage and raw search, without re-publishing parent turns.
+            for row in rows:
+                if (row['ordinal'], row['record_no']) <= shared and row['kind'] == 'message':
+                    row.update(state='excluded_mechanical', reason='fork_history', safe_text='')
     _metadata(store, rows)
     groups, order = {}, []
     for row in rows:

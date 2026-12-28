@@ -1,11 +1,12 @@
 """Paged plugin panel projections and explicit queue edits."""
 import json
+from datetime import datetime
 from pathlib import Path
 
 from .narrative import Narrative, empty
 from . import panel_queue
 from .panel_work import event_time
-from .plugin_context import host_chat_titles
+from .plugin_context import host_chat_titles, project_threads
 from .project_scope import project_label
 from .retrieval import Retrieval, identity, integer, page, snapshot
 
@@ -57,25 +58,50 @@ class Panel:
         self.store, self.db = store, store.db
         self.reader = Retrieval(store)
 
-    def chats(self, offset=0, limit=20):
+    def chats(self, offset=0, limit=20, *, current=None, selected=None):
         integer(offset, 'offset', 0, 10**9)
         integer(limit, 'limit', 1, 50)
-        chats = self.reader.scope()
+        imported = set(self.reader.scope())
+        excluded = set()
+        catalog = project_threads(self.store, excluded=excluded)
+        # A previously rejected internal source cannot re-enter via the catalog.
+        known = {r[0] for r in self.db.execute('SELECT id FROM chats')}
+        ids = (imported - excluded) | (catalog.keys() - known)
+
+        def activity(chat):
+            stamp = catalog.get(chat, {}).get('activity')
+            if stamp or chat not in imported:
+                return stamp or 0
+            last = self.db.execute(
+                'SELECT occurred_at FROM current_sources WHERE chat_id=? AND occurred_at IS NOT NULL '
+                'ORDER BY ordinal DESC,record_no DESC LIMIT 1', (chat,)).fetchone()
+            try:
+                return int(datetime.fromisoformat(last[0].replace('Z', '+00:00')).timestamp()*1000) if last else 0
+            except (ValueError, AttributeError, OverflowError, OSError):
+                return 0
+
+        from .forks import group_order, parent_for
+        links = {c: parent_for(self.store, c, catalog.get(c, {})) for c in ids}
+        chats, parents, children = group_order(ids, links, {c: activity(c) for c in ids})
         rows = []
-        # Hydrate only the requested page, never all chat histories.
         page_ids = chats[offset:offset + limit + 1]
-        names = host_chat_titles(page_ids)
+        names = host_chat_titles([chat for chat in page_ids if chat not in catalog])
         for chat in page_ids:
-            version, _ = Narrative(self.store)._head(chat)
+            version = Narrative(self.store)._head(chat)[0] if chat in imported else 0
             doc = Narrative(self.store)._body(chat, version)
             goals = set(doc['overview'].get('goal_item_ids', []))
             title = next((i.get('title', '') for i in doc['items'] if i['id'] in goals), '')
-            rows.append({'chat_id': chat, 'title': names.get(chat) or title or '未命名对话', 'version': version,
+            name = catalog.get(chat, {}).get('title') or names.get(chat) or title or '未命名对话'
+            rows.append({'chat_id': chat, 'parent_id': parents.get(chat),
+                         'fork_count': len(children.get(chat, [])), 'title': name[:256], 'version': version, 'imported': chat in imported,
                          'node_count': sum(not i.get('hidden') for i in doc['items'])})
         result = page(rows, limit=limit, max_bytes=32000)
         result['retrieval']['offset'] = offset
         if result['retrieval']['next_offset'] is not None:
             result['retrieval']['next_offset'] += offset
+        result['current_listed'] = current in ids
+        result['selected_listed'] = selected in ids
+        result['selected_title'] = catalog.get(selected, {}).get('title', '')[:256]
         owner = self.store.config['project_root']
         result.update(project_root=owner, project_name=project_label(Path(owner)), chat_count=len(chats))
         return result
@@ -92,9 +118,15 @@ class Panel:
         """Current Chat reading line. Stage records are a separate lazy projection."""
         self.store.require_human_chat(chat_id)
         service = Narrative(self.store)
-        head, _ = service._head(chat_id)
+        imported = bool(self.store.db.execute('SELECT 1 FROM chats WHERE id=?', (chat_id,)).fetchone())
+        if imported:
+            head, _ = service._head(chat_id)
+        elif chat_id in project_threads(self.store, chat_id):
+            head = 0
+        else:
+            raise ValueError('unknown_chat_id')
         if not head:
-            return {'chat_id': chat_id, 'version': 0, 'state': 'unpublished',
+            return {'chat_id': chat_id, 'version': 0, 'state': 'unpublished', 'imported': imported,
                     'phases': [], 'branches': [], 'goals': [], 'open_questions': [],
                     'next_steps': [], 'focus': {}, 'override_revision': 0, 'queue': [], 'phase_details': {}, 'model_calls': 0}
         view = service.read(chat_id)

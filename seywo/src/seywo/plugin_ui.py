@@ -11,7 +11,7 @@ from .config import load_config
 from .panel import Panel
 from .plugin_binding import ProjectRequired, ReconnectRequired
 from .project_scope import project_label
-from .plugin_context import current_chat, host_thread_id, catalog_home
+from .plugin_context import current_chat, host_thread_id, catalog_home, project_threads
 from .retrieval import Retrieval, serialize, snapshot
 from .settings import provider_status, read_provider, save_provider, use_codex, validate_endpoint
 from . import artifacts, token_usage, chat_settings
@@ -206,7 +206,7 @@ def register_panel(server, resolve_config, initialize_bound):
         if selected is None:
             raise ValueError('chat_id_required')
         exists = store.db.execute('SELECT 1 FROM chats WHERE id=?', (selected,)).fetchone()
-        if not exists and selected != identity:
+        if not exists and selected != identity and selected not in project_threads(store, selected):
             raise ValueError('unknown_chat_id')
         if exists:
             store.require_human_chat(selected)
@@ -218,7 +218,7 @@ def register_panel(server, resolve_config, initialize_bound):
                  meta={'ui': {'visibility': ['app']}})
     async def seywo_retry_maintenance(chat_id: str | None = None,
                                       action: Literal['retry','start','backfill','future','stop','model'] = 'retry',
-                                      model: str = '') -> str:
+                                      model: str = '', reasoning_effort: str = 'auto') -> str:
         """App controls for the selected human chat. Saving a model never starts work."""
         from .maintenance_control import retry
         path = await resolve_config(server.get_context())
@@ -231,7 +231,14 @@ def register_panel(server, resolve_config, initialize_bound):
             from .maintenance_control import configure
             from .plugin_context import host_transcript
             source = host_transcript(server.get_context()) if selected == host_thread_id(server.get_context()) else None
-            result = await asyncio.to_thread(configure, config, selected, action, model, source)
+            if not source and action in ('start', 'backfill', 'future'):
+                with Store(config, read_only=True) as store:
+                    row = project_threads(store, selected).get(selected)
+                    if row and row['path']:
+                        path = Path(row['path'])
+                        if path.is_absolute() and path.is_file():
+                            source = path
+            result = await asyncio.to_thread(configure, config, selected, action, model, source, reasoning_effort)
         if action != 'retry' or chat_settings.enabled(config, selected):
             result['maintenance'] = chat_settings.panel_status(config, selected, result['maintenance'])
         return serialize(result)
@@ -326,8 +333,10 @@ def register_panel(server, resolve_config, initialize_bound):
                 selected = maintenance_chat(store, chat_id)
                 result = chat_settings.panel_status(store.config, selected, read(store.config, selected, db=store.db))
             elif view == 'chats':
-                result = panel.chats(offset=offset, limit=limit)
                 identity, default = current_chat(store, server.get_context())
+                result = panel.chats(offset=offset, limit=limit, current=identity, selected=chat_id or identity)
+                if result['current_listed']:
+                    default = identity
                 result.update(current_chat_id=identity, default_chat_id=default)
             elif view == 'mainline':
                 if chat_id is None:

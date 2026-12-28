@@ -6,6 +6,16 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(new URL('../../tools/seywo-ui/package.json', import.meta.url));
 const { JSDOM } = require('jsdom');
 import { mountPanel } from './panel.js';
+import { mountModelSettings } from './model-settings.js';
+
+async function mountProviderDialog(root, call, initial, actions) {
+    const panel = await mountPanel(root, call, initial, actions);
+    const trigger = root.ownerDocument.createElement('button');
+    trigger.dataset.openSettings = '';
+    trigger.onclick = mountModelSettings(root, call, panel.state, actions);
+    root.append(trigger);
+    return panel;
+}
 const shellSource = readFileSync(fileURLToPath(new URL('./shell.html', import.meta.url)), 'utf8');
 const bundledSource = readFileSync(fileURLToPath(new URL('./panel.html', import.meta.url)), 'utf8');
 const tick = () => new Promise(r => setTimeout(r, 15));
@@ -274,6 +284,7 @@ test('uses the current Chat by default and keeps the alternate Chat picker secon
     assert.equal(switcher.open, false);
     assert.equal(f.root.querySelector('[data-chat-id][aria-pressed=true]').dataset.chatId, 'chat-a');
     assert.equal(f.root.querySelector('[data-open-chats]').title, '查看项目中的其他对话');
+    assert.equal(f.root.querySelector('[data-open-chats]').textContent, '切换对话');
 });
 
 test('places the goal and queue before the spine and preserves node links', async () => {
@@ -334,16 +345,15 @@ test('hides completed maintenance while retaining interrupted status', async () 
     assert.match(g.root.querySelector('[data-maintenance]').textContent, /整理已中断/);
 });
 
-test('places a single model settings entry in the sole brand header', async () => {
+test('panel omits global model settings even with a provider configured', async () => {
     const f = fixture();
-    await mountPanel(f.root, f.call, {}, { modelStatus: async () => ({backend: 'codex', configured: true}) });
-    assert.equal(f.root.querySelector('[data-settings-toggle]'), null);
-    assert.equal(f.root.querySelectorAll('[data-settings]').length, 1);
-    assert.equal(f.root.querySelectorAll('[data-open-settings]').length, 1);
-    assert.equal(f.root.querySelector('.codex-tabbar'), null);
-    assert.ok(f.root.querySelector('.head-ops [data-open-settings]'));
+    let reads = 0;
+    const panel = await mountPanel(f.root, f.call, {}, {modelStatus: async () => { reads++; }});
+    await panel.refresh();
+    assert.equal(f.root.querySelector('[data-settings], [data-open-settings], [data-model-save]'), null);
     assert.ok(f.root.querySelector('.head-ops [data-open-chats]'));
-
+    assert.equal(reads, 0);
+    assert.doesNotMatch(bundledSource, /data-open-settings|默认模型设置/);
 });
 
 test('shows project-local model settings without exposing the saved key', async () => {
@@ -354,7 +364,7 @@ test('shows project-local model settings without exposing the saved key', async 
         modelTest: async args => { f.testArgs = args; return {ok: true, model_calls: 1, token_usage: {project:{total:1210}, chat:{total:310,unreported:1}}}; },
     };
     const scopedCall = args => args.view === 'token_usage' && args.chat_id === 'chat-a' ? {project:{total:1200}, chat:{total:300}} : f.call(args);
-    await mountPanel(f.root, scopedCall, {chat_id: 'chat-a'}, actions);
+    await mountProviderDialog(f.root, scopedCall, {chat_id: 'chat-a'}, actions);
     f.root.querySelector('[data-open-settings]').click();
     await tick();
     assert.match(f.root.textContent, /模型设置/);
@@ -365,13 +375,13 @@ test('shows project-local model settings without exposing the saved key', async 
     await tick();
     assert.equal(f.testArgs.usage_chat,'chat-a');
     assert.match(f.root.textContent, /1,210 tokens/);
-    assert.match(f.root.textContent, /当前 Chat310 tokens1 次请求未返回用量/);
+    assert.match(f.root.textContent, /当前会话310 tokens1 次请求未返回用量/);
     assert.match(f.root.textContent, /连接成功/);
 });
 
 test('defaults to Codex model with no endpoint or key fields', async () => {
     const f = fixture(); let saved;
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({backend: 'codex', configured: true, model: 'codex-default', credential_required: false}),
         modelSave: async args => {saved=args;return {saved:true};},
         modelTest: async () => ({ok:true}),
@@ -880,7 +890,7 @@ test('waiting for a compact turn remains retryable and polls through publication
 
 test('lists host models on demand and sends selected Codex model to test and save', async () => {
     const f = fixture(); let reads = 0, tested, saved;
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({ backend: 'codex', configured: true, model: 'codex-default' }),
         modelList: async () => { reads++; return { models: [{ model: 'available-model', label: 'Available' }], model_calls: 0 }; },
         modelTest: async args => { tested = args; return { ok: true }; },
@@ -902,7 +912,7 @@ test('lists host models on demand and sends selected Codex model to test and sav
 
 test('shows safe actionable Codex failure message and preserves unavailable saved model', async () => {
     const f = fixture();
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({ backend: 'codex', configured: true, model: 'saved-model' }),
         modelList: async () => ({ models: [], error: 'codex_timeout', message: '读取模型列表超时，请重试。' }),
         modelTest: async () => ({ ok: false, error: 'codex_auth_required', message: '请先在本机 Codex 登录后重试。' }),
@@ -916,7 +926,7 @@ test('shows safe actionable Codex failure message and preserves unavailable save
 
 test('reasoning picker follows model capabilities and sends the same effort to test and save', async () => {
     const f = fixture(); let tested, saved;
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({backend:'codex', configured:true, model:'codex-default', effective_model:'configured', reasoning_effort:'high'}),
         modelList: async () => ({models:[
             {model:'catalog-default', is_default:true, reasoning_efforts:['none']},
@@ -945,7 +955,7 @@ test('reasoning picker follows model capabilities and sends the same effort to t
 
 test('failed model catalog preserves saved effort and retries without generation', async () => {
     const f=fixture();let reads=0, tests=0, saved;
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus:async()=>({backend:'codex',configured:true,model:'chosen',reasoning_effort:'high'}),
         modelList:async()=>{reads++;return reads===1?{error:'codex_network_error'}:{models:[{model:'chosen',reasoning_efforts:['low','high']}]};},
         modelTest:async()=>{tests++;return {ok:true};},
@@ -965,7 +975,7 @@ test('failed model catalog preserves saved effort and retries without generation
 
 test('switching an explicit model back to default uses the configured model rather than the catalog default', async () => {
     const f=fixture();
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus:async()=>({backend:'codex',configured:true,model:'explicit',effective_model:'explicit',reasoning_effort:'auto'}),
         modelList:async()=>({default_model:'configured',models:[
             {model:'catalog-default',is_default:true,reasoning_efforts:['none']},
@@ -983,7 +993,7 @@ test('switching an explicit model back to default uses the configured model rath
 test('account auth failure offers browser login and explicit auth status refresh', async () => {
     const f = fixture();
     const calls = [];
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({backend:'codex', configured:true, model:'codex-default'}),
         modelList: async () => ({models:[]}),
         modelTest: async () => ({ok:false, error:'codex_auth_required', message:'请连接 Codex 账号。'}),
@@ -1025,12 +1035,12 @@ test('storage reclamation warning preserves successful mainline and appears only
 
 test('model settings explain user scope and reload the shared selection when reopened', async () => {
     const f = fixture(); let model = 'first', reads = 0;
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => { reads++; return {backend:'codex', configured:true, scope:'user', model}; },
     });
     const summary = f.root.querySelector('[data-open-settings]');
     summary.click(); await tick();
-    assert.equal(f.root.querySelector('[data-model-save]').textContent, '保存到所有项目');
+    assert.equal(f.root.querySelector('[data-model-save]').textContent, '保存为默认');
     assert.equal(f.root.querySelector('[data-model-status]').textContent, '');
     assert.equal(f.root.querySelector('[data-codex-model]').value, 'first');
     f.root.querySelector('[data-close-settings]').click(); await tick();
@@ -1042,7 +1052,7 @@ test('model settings explain user scope and reload the shared selection when reo
 
 test('saving a model confirms its global effect', async () => {
     const f = fixture();
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => ({backend:'codex', configured:true, model:'chosen'}),
         modelSave: async () => ({saved:true, persisted:true, scope:'user'}),
     });
@@ -1076,7 +1086,7 @@ test('period export uses inclusive local calendar days and excludes undated reco
 test('reopened settings discard stale status and allow retry without a model call', async () => {
     const f = fixture();
     let finishOldRead, reads = 0;
-    await mountPanel(f.root, f.call, {}, {readOnly:true, modelStatus: async () => {
+    await mountProviderDialog(f.root, f.call, {}, {readOnly:true, modelStatus: async () => {
         reads++;
         if (reads === 1) return new Promise(resolve => { finishOldRead = resolve; });
         if (reads === 2) throw Error('offline');
@@ -1095,7 +1105,7 @@ test('reopened settings discard stale status and allow retry without a model cal
 test('a pending save settles before reopened settings read; a rejected save preserves the entered key', async () => {
     const f = fixture(); let settle, saves = 0, reads = 0;
     const response = {backend:'responses', endpoint:'https://example.test/v1', model:'draft'};
-    await mountPanel(f.root, f.call, {}, {
+    await mountProviderDialog(f.root, f.call, {}, {
         modelStatus: async () => { reads++; return response; },
         modelSave: () => ++saves === 1 ? Promise.resolve({saved:false}) : new Promise(r => {settle = r;}),
     });
@@ -1229,4 +1239,82 @@ test('restart waits for a scope, allows cancellation and keeps the previous resu
         await click('toggle');
         assert.match(f.root.querySelector('[data-content]').textContent,/完成插件安装/);
     }
+});
+
+test('catalog order survives paging and a never imported chat can be selected',async()=>{
+    const f=fixture(), calls=[];
+    const panel=await mountPanel(f.root,async a=>{
+        if(a.view==='chats') return {current_chat_id:'chat-a',default_chat_id:'chat-a',
+            current_listed:true,selected_listed:true,selected_title:'旧对话',
+            results:a.offset?[{chat_id:'chat-a',title:'旧对话'}]:[{chat_id:'new',title:'新对话',imported:false}],
+            retrieval:{has_more:!a.offset,next_offset:1}};
+        if(a.view==='maintenance') return {state:'idle',chat_id:a.chat_id,chat_settings:{enabled:false}};
+        if(a.view==='mainline' && a.chat_id==='new') return {version:0,imported:false};
+        return f.call(a);
+    },{},{chatSettings:async a=>{calls.push(a);return {choice_required:true,maintenance:{
+        state:'idle',chat_id:a.chat_id,chat_settings:{enabled:false}}};}});
+    const ids=()=>Array.from(f.root.querySelectorAll('[data-chat-id]'),x=>x.dataset.chatId);
+    assert.deepEqual(ids(),['new']);
+    f.root.querySelector('[data-more-chats]').click();await tick();
+    assert.deepEqual(ids(),['new','chat-a']);
+    f.root.querySelector('[data-chat-id="new"]').click();await tick();
+    assert.equal(panel.state.chat,'new');
+    assert.equal(f.root.querySelector('.chat-settings-name').textContent,'新对话');
+    assert.equal(calls.length,0);
+    f.root.querySelector('.chat-toggle').click();await tick();
+    assert.equal(calls[0].chat_id,'new');
+    assert.equal(f.root.querySelector('.chat-scope').open,true);
+});
+
+test('fork picker collapses descendants and sends model actions to the selected fork only',async()=>{
+    const f=fixture(), calls=[];
+    const rows=[{chat_id:'chat-a',title:'原会话',fork_count:1},
+        {chat_id:'chat-b',title:'分支',parent_id:'chat-a',fork_count:1},
+        {chat_id:'chat-c',title:'子分支',parent_id:'chat-b'}];
+    const status=id=>({state:'idle',chat_id:id,chat_settings:{enabled:id==='chat-a',model:'',effective_model:'默认模型'}});
+    const panel=await mountPanel(f.root,async a=>{
+        if(a.view==='chats')return {current_chat_id:'chat-a',default_chat_id:'chat-a',results:rows,retrieval:{has_more:false}};
+        if(a.view==='maintenance')return status(a.chat_id);
+        return f.call(a);
+    },{},{chatSettings:async a=>{calls.push(a);return {maintenance:status(a.chat_id)};}});
+    const get=s=>f.root.querySelector(s);
+    get('.conv-fold').click();
+    assert.equal(get('[data-chat-id="chat-b"]'),null);
+    assert.equal(get('[data-chat-id="chat-c"]'),null);
+    assert.equal(panel.state.chat,'chat-a');
+    get('.conv-fold').click();
+    get('[data-chat-id="chat-b"]').click();await tick();
+    assert.equal(panel.state.chat,'chat-b');
+    assert.equal(get('.chat-toggle').textContent,'开始整理');
+    assert.equal(calls.length,0);
+    get('.chat-toggle').click();await tick();
+    assert.deepEqual(calls.map(a=>[a.chat_id,a.action]),[['chat-b','start']]);
+});
+
+test('per-chat effort follows supported levels without a global reset action',async()=>{
+    const f=fixture(), calls=[];
+    const status=()=>({state:'idle',chat_id:'chat-a',chat_settings:{source:'codex',enabled:false,
+        model:'',effective_model:'first',reasoning_effort:'low'}});
+    await mountPanel(f.root,async a=>a.view==='maintenance'?status():f.call(a),{chat_id:'chat-a'},{
+        modelList:async()=>({models:[{model:'first',reasoning_efforts:['low','medium','high']},
+            {model:'second',reasoning_efforts:['medium']}]}),
+        chatSettings:async args=>{calls.push(args);return {maintenance:status()};}
+    });
+    const bar=f.root.querySelector('.chat-settings');
+    bar.querySelector('.chat-model').click();await tick();
+    const effort=bar.querySelector('.chat-effort select');
+    assert.deepEqual([...effort.options].map(o=>o.text),['自动','低','中','高']);
+    assert.equal(effort.value,'low');
+    const input=bar.querySelector('.chat-model-select');
+    input.value='second';input.onchange();
+    assert.equal(effort.value,'auto');
+    effort.value='medium';
+    bar.querySelector('.chat-apply').click();await tick();
+    assert.deepEqual(calls[0],{chat_id:'chat-a',model:'second',action:'model',reasoning_effort:'medium'});
+    bar.querySelector('.chat-model').click();await tick();
+    assert.equal(bar.querySelectorAll('.chat-editor button').length,1);
+    assert.doesNotMatch(bar.textContent,/跟随默认/);
+    input.value='';input.onchange();
+    bar.querySelector('.chat-apply').click();await tick();
+    assert.equal(calls.length,1);
 });
