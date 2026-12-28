@@ -2,7 +2,7 @@ import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 import { mountPanel } from './panel.js';
 const root = document.querySelector('#app');
 import { createElement, LocateFixed, Pencil, RefreshCw, RotateCcw, ZoomIn, ZoomOut, Scan, X } from 'lucide';
-const app = new App({ name: 'Seywo', version: '0.7.0' }, {});
+const app = new App({ name: 'Seywo', version: '0.7.1' }, {});
 let initial = {}, controller;
 app.ontoolresult = params => { initial = params.structuredContent || {}; if (controller)
     controller.open(initial); };

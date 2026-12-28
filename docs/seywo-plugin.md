@@ -1,6 +1,6 @@
 # Seywo Codex 插件
 
-当前版本 **0.7.0**。插件自带本地内核、双层任务历史与项目进度、MCP、主线面板、Compact Hook 和 Codex 模型适配器，无需独立应用，也不要求另外填写 API Key。版本变更见[更新日志](../CHANGELOG.md)。
+当前版本 **0.7.1**。插件自带本地内核、双层任务历史与项目进度、MCP、主线面板、Compact Hook 和 Codex 模型适配器，无需独立应用，也不要求另外填写 API Key。版本变更见[更新日志](../CHANGELOG.md)。
 
 ## 安装和首次启用
 
